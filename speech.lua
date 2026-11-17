@@ -84,6 +84,115 @@ function S.speakable(text)
   return table.concat(keep, " ")
 end
 
+-- Signs a terminal or a page draws around words (Claude Code's dots and corners, box
+-- lines, arrows, bullets, emoji): never said.
+local function sign(code)
+  return (code >= 0x2190 and code <= 0x21FF) or (code >= 0x2300 and code <= 0x23FF) or
+    (code >= 0x2500 and code <= 0x27BF) or (code >= 0x2B00 and code <= 0x2BFF) or
+    (code >= 0x1F000 and code <= 0x1FAFF) or code == 0x2022 or code == 0x2023 or
+    code == 0xFE0F or code == 0x200D
+end
+
+local function noSigns(s)
+  local out = {}
+  local ok = pcall(function()
+    for _, code in utf8.codes(s) do
+      if sign(code) or code == 0xA0 then out[#out + 1] = " "
+      elseif code == 0xB7 then out[#out + 1] = ", " -- the middle dot between the parts of a status line
+      else out[#out + 1] = utf8.char(code) end
+    end
+  end)
+  return ok and table.concat(out) or s
+end
+
+-- There is a word or a number in it, not only dashes and other marks.
+local function wordy(s)
+  if s:match("%w") then return true end
+  local found = false
+  pcall(function()
+    for _, code in utf8.codes(s) do
+      if code >= 0xC0 and not (code >= 0x2000 and code <= 0x2BFF) and not (code >= 0x3000 and code <= 0x303F) then
+        found = true
+        return
+      end
+    end
+  end)
+  return found
+end
+
+local URL_END = "[%.,;:!%?%)%]\"']+$"
+
+-- Markdown marks inside a line: a link is its words, a web address is "link to <site>",
+-- and the marks for code, bold and italics go while their words stay.
+local function inline(t)
+  t = t:gsub("!?%[([^%]]+)%]%(%s*[^%)%s]+[^%)]*%)", "%1")
+  t = t:gsub("<?(https?://[^%s<>]+)>?", function(url)
+    local tail = url:match(URL_END) or ""
+    local host = (url:match("^https?://([^/%?#]+)") or ""):gsub("^www%.", ""):gsub(":%d+$", ""):gsub(URL_END, "")
+    if host == "" then return "link" .. tail end
+    return "link to " .. host .. tail
+  end)
+  t = t:gsub("`", ""):gsub("%*%*", ""):gsub("__", "")
+  t = (" " .. t):gsub("(%s)%*(%S[^%*]-)%*", "%1%2")
+  return trim(t)
+end
+
+-- Text you picked yourself, made ready to be read out loud (voice.lua's V.read). Unlike
+-- S.speakable nothing is left out for privacy, because you chose the words: code, paths and
+-- numbers are read as they stand. Markdown marks, a terminal's box lines and symbols go, a
+-- web address is said as "link to <site>", lines a window wrapped are joined back into
+-- sentences, and each heading, list item and table row is said as a sentence of its own.
+-- nil when there are no words in it.
+function S.readable(text)
+  text = tostring(text or ""):gsub("\r\n?", "\n"):gsub("\t", " ")
+  local blocks, cur = {}, nil
+  local function flush()
+    local b = cur
+    cur = nil
+    if not b then return end
+    b = trim(b:gsub("%s+", " "))
+    b = b:gsub("%s+,", ","):gsub(",[%s,]*,", ","):gsub("^[,%s]+", ""):gsub("[,%s]+$", "")
+    if not wordy(b) then return end
+    if not b:match("[%.%!%?:;][\"')%]]*$") then b = b .. "." end
+    blocks[#blocks + 1] = b
+  end
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    local t = trim(line)
+    if t == "" or t:match("^```") or t:match("^~~~") then
+      flush() -- a blank line or a code fence ends the sentence before it
+    else
+      local fresh, own = false, false -- starts a sentence; is one by itself
+      -- a table row, drawn (box lines) or in Markdown: its cells, with a pause between them
+      if t:find("\226\148\130", 1, true) or t:find("\226\148\131", 1, true) or t:find("\226\149\145", 1, true) then
+        t = t:gsub("\226\148[\130\131]", ", "):gsub("\226\149\145", ", ")
+        fresh, own = true, true
+      elseif t:match("^|.*|$") then
+        t = t:gsub("|", ", ")
+        fresh, own = true, true
+      end
+      local ok, code = pcall(utf8.codepoint, t, 1)
+      if ok and code and sign(code) then fresh = true end -- a bullet, or Claude Code's dot
+      t = trim(noSigns(t))
+      local heading = t:match("^#+%s+(.+)$")
+      if heading then t, fresh, own = heading, true, true end
+      local item = t:match("^[-*+]%s+(.+)$")
+      if item then t, fresh = item, true
+      elseif t:match("^%d+[.)]%s+%S") then fresh = true end -- a numbered item keeps its number
+      t = inline((t:gsub("^>+%s*", "")))
+      if not wordy(t) then
+        flush() -- a rule, or the line under a table's headings
+      else
+        if fresh then flush() end
+        cur = cur and (cur .. " " .. t) or t
+        if own then flush() end
+      end
+    end
+  end
+  flush()
+  if #blocks == 0 then return nil end
+  return table.concat(blocks, " ")
+end
+
 -- Split spoken text into pieces for rendering one after another: a short first piece so
 -- the voice starts quickly, then bigger ones. Pieces break at sentence ends; nothing is dropped.
 local function splitLong(sentence, max)

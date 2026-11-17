@@ -375,6 +375,18 @@ nothing is lost: the words stay in the chat box, with anything you typed or chan
 come back the next time it opens. (`dumpTimeout` in the `voice` table changes the ten minutes;
 0 means never.) You can type into the box while you talk: what you typed stays.
 
+**Read aloud.** Select text in any app (a Claude Code answer in Terminal, a web page, an
+email), then right-click Buddy > **Read the selected text out loud**, and he reads it in his
+voice. For a keyboard shortcut that works in every app, add `read_aloud = true` to `config.lua`
+(Control-Option-R), or name your own keys: `read_aloud = "ctrl+alt+s"`. Press it again, or
+click him, and he stops. It works whatever the voice switches say, because you asked. He
+reads what you picked as it stands, code, paths and numbers included, and skips what isn't
+words: Markdown marks, a terminal's box lines and symbols; a web address is said as "link to"
+and its site. Up to about twenty minutes at a time. Apps that tell macOS what is selected
+(Terminal, most Mac text views) are simply asked. For the others (browsers, Electron apps) he
+presses Copy for you and puts your clipboard back straight after, so a clipboard manager will
+see that copy. Needs Accessibility (see Permissions).
+
 **When he goes quiet or deaf.** macOS sometimes changes the audio setup under him in the middle
 of a line (another app starts using the microphone, a device comes or goes). He starts that line
 again from where it stopped, and restarts a microphone that has gone silent; the console notes
@@ -745,7 +757,9 @@ ask.
   System Audio Recording → turn on Hammerspoon (Claude Buddy, for the app). This lets the buddy read window titles
   (YouTube vs. Gmail tabs, Claude Code working vs. waiting). Without it, the buddy still
   reacts to each app.
-- Accessibility permission is **not** needed.
+- **Accessibility (only for Read aloud):** System Settings → Privacy & Security →
+  Accessibility → turn on Hammerspoon (Claude Buddy, for the app). It lets Buddy see the text
+  you've selected. Nothing else needs it.
 
 ## Customize
 

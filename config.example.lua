@@ -40,6 +40,12 @@ return {
   -- dumpTimeout = seconds of quiet that end a brain dump and keep it as a draft (default 600).
   -- voice = { gap = 1.0, timeout = 6, phrase = "okay Buddy", live = true, liveTimeout = 600 },
 
+  -- Read aloud: a shortcut that reads the text you've selected in any app, in Buddy's voice
+  -- (press it again to stop). true = Control-Option-R, or name your own keys. Off unless
+  -- set; right-click > Read the selected text out loud works either way. Needs Accessibility.
+  -- read_aloud = true,
+  -- read_aloud = "ctrl+alt+s",
+
   -- What's going on: every few hours Buddy reads headline feeds, and the brain picks light
   -- topics (no tragedies or politics) and writes fresh lines from them. Needs a brain; off
   -- unless set. share = how often a canned line gives way to a fresh one (0 to 1).

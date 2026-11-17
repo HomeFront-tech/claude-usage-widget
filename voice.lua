@@ -585,6 +585,7 @@ end
 
 function V.decide(kind, s)
   s = s or {}
+  if kind == "read" then return true end -- text you asked him to read (V.read): always
   if s.busy then return false end
   if kind == "answer" then -- in a live chat he always answers out loud
     return ((s.answers or s.live) and (not s.muted or s.voiceTurn or s.live)) and true or false
@@ -683,7 +684,8 @@ local owned = rawget(_G, "ClaudeBuddyVoiceHelpers")
 if type(owned) ~= "table" then owned = {}; rawset(_G, "ClaudeBuddyVoiceHelpers", owned) end
 local function now() return hs.timer.secondsSinceEpoch() end
 local function needed(s)
-  return s.listen or s.answers or V.bubblesOn(s)
+  -- V.readWanted: you asked him to read something (V.read) with every voice switch off
+  return s.listen or s.answers or V.bubblesOn(s) or V.readWanted == true
 end
 local function listening()
   if not V.settings().listen then return false end
@@ -1247,6 +1249,52 @@ function V.speak(text, kind, cb, opts)
   enqueue(item, opts.first)
   V.pump()
 end
+
+-- Read this out loud because you asked for it (Buddy's read-aloud shortcut and menu item).
+-- You picked the words yourself, so the switches, the slider and quiet for an hour don't
+-- apply and nothing is left out for privacy (speech.lua's readable). It cuts off whatever
+-- he's saying and empties the line; V.stopSpeech (a second press, a click on him) stops
+-- it. With every voice switch off it starts the helper for this. Returns true, or false
+-- and why not, in words he can say. cb: onStart(secs) for each piece that plays, then one
+-- of onEnd(cut) or onSkip().
+V.readMax = 20000 -- characters, about twenty minutes: a longer pick is cut at a sentence end
+function V.read(text, cb)
+  cb = cb or {}
+  if not V.options then return false, "My voice isn't set up yet." end
+  V.speech = V.speech or dofile(V.options.dir .. "/speech.lua")
+  local spoken = V.speech.readable and V.speech.readable(text)
+  if not spoken then return false, "There are no words in that for me to read." end
+  if V.isDumping() then return false, "A brain dump is on. Send it first, then I'll read." end
+  if V.audioStuck and now() - V.audioStuck < V.audioRetry then
+    return false, "This Mac's sound isn't answering right now."
+  end
+  if #spoken > V.readMax then
+    local head = spoken:sub(1, V.readMax)
+    spoken = head:match("^(.*[%.%!%?])%s") or head:match("^(.*)%s") or head
+    print("ClaudeBuddy voice: that's over " .. V.readMax .. " characters, reading the first part")
+  end
+  V.interrupt()
+  if not V.active then
+    V.readWanted = true
+    V.start(V.options)
+    if not V.active then return false, "My voice can't start on this Mac." end
+  end
+  local item = { text = spoken, spoken = spoken, kind = "read", at = now(), maxWait = V.maxWait,
+    token = V.turnToken, words = normalized(spoken), waited = false }
+  local function over() if V.readItem == item then V.readItem = nil end end
+  item.cb = {
+    onTurn = cb.onTurn, onStart = cb.onStart,
+    onEnd = function(cut) over(); call(cb, "onEnd", cut) end,
+    onSkip = function(dropped) over(); call(cb, "onSkip", dropped) end,
+  }
+  V.readItem = item
+  enqueue(item, true)
+  V.pump()
+  return true
+end
+
+-- He's reading something you asked for, or about to (it's being made, or waits its turn).
+function V.reading() return V.readItem ~= nil end
 
 local startMessage
 

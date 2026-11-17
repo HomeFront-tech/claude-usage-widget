@@ -139,6 +139,8 @@ local Events = dofile(DIR .. "/events.lua")
 local Chat = dofile(DIR .. "/chat.lua") -- the chat panel, and the transcript it shares with the bubble
 -- "okay Buddy" and talking out loud (voice.lua runs ear/buddy-ear); off until turned on
 local Voice = dofile(DIR .. "/voice.lua").configure(CFG)
+-- Read aloud: the text you've selected in any app (selection.lua). On M: see the limit below.
+M.SEL = dofile(DIR .. "/selection.lua")
 -- The AIs on the usage card (providers.lua) and the words for them, for /usage and chat.
 -- On M: buddy.lua is at the 200-local limit.
 M.providers = dofile(DIR .. "/providers.lua")
@@ -597,6 +599,47 @@ function M.small(line, t)
   M.CH:spent(t)
   say(line, "small")
   return true
+end
+
+-- Read aloud: the text selected in the app in front, in his voice (selection.lua finds it,
+-- voice.lua's V.read says it, whatever the voice switches say: you asked). The shortcut
+-- (config.lua's read_aloud) and the right-click menu both come here. Again while he reads
+-- stops him, and so does a click on him. His mouth moves; there's no bubble, the words are
+-- already on your screen.
+function M.readSelection()
+  if Voice.reading and Voice.reading() then return Voice.stopSpeech() end
+  M.SEL.get(function(text, why)
+    if not text then
+      if why == "busy" then return end
+      if why == "access" then
+        local host = M.app.hostName and M.app.hostName() or "Hammerspoon"
+        return say(host .. " needs Accessibility to see what you've selected. It's in System Settings, under Privacy & Security.", "user")
+      end
+      return say("Select some text first, then ask me again.", "user")
+    end
+    local ok, reason = Voice.read(text, {
+      onStart = function(secs) talkUntil = now() + (tonumber(secs) or 0) end,
+      onEnd = function() talkUntil = now() end,
+      onSkip = function() talkUntil = now() end,
+    })
+    if not ok then say(reason or "I couldn't read that.", "user") end
+  end)
+end
+
+-- config.lua: read_aloud = true (Control-Option-R), or your own keys like "ctrl+alt+s".
+-- Off unless set: a shortcut that works in every app is yours to hand out.
+function M.bindReadKey()
+  if M.readKey then M.readKey:delete(); M.readKey = nil end
+  M.readLabel = nil
+  if CFG.read_aloud == nil or CFG.read_aloud == false then return end
+  local mods, key = M.SEL.parseKey(CFG.read_aloud)
+  local ok, bound = false, key -- key: why not, when mods is nil
+  if mods then ok, bound = pcall(hs.hotkey.bind, mods, key, function() M.readSelection() end) end
+  if ok and bound then
+    M.readKey, M.readLabel = bound, M.SEL.label(mods, key)
+  else
+    print("ClaudeBuddy: read_aloud in config.lua isn't a shortcut I can use: " .. tostring(bound or "another app may have it"))
+  end
 end
 
 -- With a dozen Claude Code sessions open, every click into one got a line and so did every
@@ -1485,6 +1528,10 @@ function SUB.main()
   items[#items + 1] = { title = "Forget what you've learned about me…", fn = function() M.forgetAsk() end }
   items[#items + 1] = { title = "-" }
   items[#items + 1] = { title = now() < mutedUntil and "Talk again" or "Quiet for an hour", fn = toggleMute }
+  -- a moment after the menu closes, so the app in front has its selection back
+  items[#items + 1] = { title = (Voice.reading and Voice.reading()) and "Stop reading"
+      or ("Read the selected text out loud" .. (M.readLabel and ("  " .. M.readLabel) or "")),
+    fn = function() M.readTimer = hs.timer.doAfter(0.15, M.readSelection) end }
   items[#items + 1] = { title = "Voice", menu = SUB.voice() }
   items[#items + 1] = { title = "Skin", menu = skinMenu() }
   local spooky = Theme.menu()
@@ -3217,6 +3264,7 @@ function M.start()
     M.taskSweep = hs.timer.doEvery(60, function() if TK.lib.summary() then TK.lib.sweep() end end)
   end
   if NC then M.noticeTimer = hs.timer.doEvery(5, NC.poll) end
+  M.bindReadKey()
   return M
 end
 
