@@ -148,6 +148,46 @@ class PermitSafetyTest(unittest.TestCase):
         summary = bt.permit_summary({"tool_name": "mcp__demo__run", "tool_input": {"name": "a\x00\u202eb"}})
         self.assertIn(r'"name":"a\u0000\u202eb"', summary)
 
+    def test_phone_previews_distinguish_sandbox_and_search_scope(self):
+        for tool, args, field, before, after in (
+            ("Bash", {"command": "rm -rf build", "description": "clean", "timeout": 1000,
+                      "run_in_background": False}, "dangerouslyDisableSandbox", False, True),
+            ("Grep", {"pattern": "token", "output_mode": "content"}, "path", "public", "private"),
+        ):
+            with self.subTest(tool=tool):
+                first = bt.permit_summary({"tool_name": tool, "tool_input": dict(args, **{field: before})})
+                full = dict(args, **{field: after})
+                second = bt.permit_summary({"tool_name": tool, "tool_input": full})
+                self.assertNotEqual(first, second)
+                self.assertEqual(json.loads(second.split(": ", 1)[1]), full)
+                reordered = dict(reversed(list(full.items())))
+                self.assertEqual(second, bt.permit_summary({"tool_name": tool, "tool_input": reordered}))
+                self.assertEqual(second, tool + ": " + json.dumps(full, sort_keys=True, separators=(",", ":")))
+
+    def test_phone_previews_count_and_escape_all_arguments(self):
+        for tool, args in (
+            ("Bash", {"command": "echo ok", "description": "a\u200bb", "timeout": 1000,
+                      "run_in_background": True, "extra": r"a\u200bb"}),
+            ("Grep", {"pattern": "ok", "path": "a\u200bb", "extra": r"a\u200bb"}),
+            ("WebFetch", {"url": "https://example.com", "prompt": "a\u200bb", "extra": r"a\u200bb"}),
+        ):
+            with self.subTest(tool=tool):
+                payload = dict(self.payload, tool_name=tool, tool_input=args)
+                detail = bt.permit_detail(payload)
+                self.assertEqual(json.loads(detail.split(": ", 1)[1]), args)
+                self.assertNotIn("\u200b", detail)
+                args["extra"] = "\u200b" * 600
+                self.assertGreater(len(bt.permit_detail(payload)), bt.PERMIT_CHARS)
+                self.assertIn("more characters)", bt.permit_summary(payload))
+                def tap(_):
+                    rid = self.rid()
+                    self.assertTrue(bt.read_permit(self.tid, rid)["truncated"])
+                    self.assertFalse(bt.answer(self.tid, rid, "allow"))
+                    self.assertTrue(bt.answer(self.tid, rid, "deny"))
+                with mock.patch.object(bt.time, "sleep", side_effect=tap):
+                    result = bt.permit(self.tid, payload)
+                self.assertEqual(result["hookSpecificOutput"]["decision"]["behavior"], "deny")
+
     def test_escaped_mcp_keys_preserve_distinct_arguments(self):
         summary = bt.permit_summary({"tool_name": "mcp__demo__run", "tool_input": {
             "action": "delete", "act\u202eion": "preview", "nested": [{"a": "first", "a\x00": "second"}]}})

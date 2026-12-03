@@ -678,18 +678,13 @@ def permit_detail(payload: dict) -> str:
     tool = str(payload.get("tool_name") or "Tool")
     args = payload.get("tool_input")
     args = args if isinstance(args, dict) else {}
-    if tool == "Bash":
+    if tool == "Bash" and set(args) == {"command"}:
         detail = str(args.get("command") or tool).replace("\\", "\\\\")
-    elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
-        # Escape invisible characters too: they still change the file being approved.
-        detail = tool + ": " + permit_json(args)
-    elif tool == "WebFetch":
-        detail = args.get("url") or tool
     elif tool.startswith("mcp__"):
         detail = tool[5:].replace("__", " / ", 1) + ": " + permit_json(args)
     else:
-        field = next((str(v) for v in args.values() if isinstance(v, (str, int, float))), "")
-        detail = tool + (": " + field if field else "")
+        # Every argument can change the scope; sort and escape the complete input.
+        detail = tool + ": " + permit_json(args)
     return permit_clean(str(detail))
 
 

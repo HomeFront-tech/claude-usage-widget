@@ -1,7 +1,10 @@
 -- Configuration failures use only in-memory files and a fake wizard; no real settings.
 return function(t, dir)
-  for _, failure in ipairs({ "serialize", "open", "write", "close", "rename", "none" }) do
-    local files, opens, renames, closes = { ["fixture/config.lua"] = "old settings" }, 0, 0, 0
+  for _, failure in ipairs({ "serialize", "open", "write", "close", "rename",
+      "write_throw", "close_throw", "rename_throw", "none" }) do
+    local files, opens, renames, closes = {
+      ["fixture/config.lua"] = "old settings", ["fixture/config.lua.tmp"] = "stale settings",
+    }, 0, 0, 0
     local cb, shown, timers, voiceSaves = nil, {}, 0, 0
     local view = setmetatable({ evaluateJavaScript = function(self, s) shown[#shown + 1] = s; return self end },
       { __index = function() return function(self) return self end end })
@@ -17,11 +20,13 @@ return function(t, dir)
       return {
         write = function(self, text)
           files[path] = failure == "write" and "partial" or text
+          if failure == "write_throw" then error("write_throw failed") end
           if failure == "write" then return nil, "write failed" end
           return self
         end,
         close = function()
           closes = closes + 1
+          if failure == "close_throw" then error("close_throw failed") end
           if failure == "close" then return nil, "close failed" end
           return true
         end,
@@ -31,8 +36,13 @@ return function(t, dir)
       renames = renames + 1
       t.eq(from, "fixture/config.lua.tmp", "rename uses the complete temporary file")
       t.eq(to, "fixture/config.lua", "rename replaces the requested config")
+      if failure == "rename_throw" then error("rename_throw failed") end
       if failure == "rename" then return nil, "rename failed" end
       files[to], files[from] = files[from], nil
+      return true
+    end, remove = function(path)
+      t.eq(path, "fixture/config.lua.tmp", "cleanup removes only temporary settings")
+      files[path] = nil
       return true
     end }, { __index = os })
     local fake = {
@@ -72,13 +82,18 @@ return function(t, dir)
       t.eq(voiceSaves, 1, "success saves voice settings")
     else
       t.eq(files["fixture/config.lua"], "old settings", failure .. " preserves the original bytes")
+      t.eq(files["fixture/config.lua.tmp"], nil, failure .. " removes temporary settings")
       t.eq(timers, 0, failure .. " never closes or reloads")
       t.eq(voiceSaves, 0, failure .. " leaves voice settings alone")
       t.ok(shown[#shown]:find("window.onSaveFailed", 1, true), failure .. " reaches the wizard")
       t.ok(shown[#shown]:find(failure .. " failed", 1, true), "wizard includes the failure reason")
     end
     if failure == "serialize" then t.eq(opens, 0, "serialization completes before any file is opened") end
-    if failure == "write" then t.eq(closes, 1, "a failed write still closes its file") end
-    if failure ~= "none" and failure ~= "rename" then t.eq(renames, 0, failure .. " never attempts replacement") end
+    if failure == "write" or failure == "write_throw" then
+      t.eq(closes, 1, "a failed write still closes its file")
+    end
+    if failure ~= "none" and failure ~= "rename" and failure ~= "rename_throw" then
+      t.eq(renames, 0, failure .. " never attempts replacement")
+    end
   end
 end

@@ -195,6 +195,34 @@ touch "{self.gh_release}"
         self.assertIn("v1.7.0", self.tags())
         self.assertEqual(self.gh_log.read_text().count("release create"), 1)
 
+    def test_branch_rejection_publishes_nothing_and_version_can_be_retried(self):
+        start = self.commit_all([entry("next")])
+        current = self.work.parent / "current"
+        self.git("clone", "-q", "--branch", "main", str(self.origin), str(current))
+        for key, value in (("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")):
+            self.git("config", key, value, cwd=current)
+        (current / "change.txt").write_text("Another change\n")
+        self.git("add", "change.txt", cwd=current)
+        self.git("commit", "-q", "-m", "Advance main", cwd=current)
+        self.git("push", "-q", "origin", "main", cwd=current)
+        before = self.git("show-ref", cwd=self.origin)
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), start)
+
+        out = self.release("1.7.0")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(self.git("show-ref", cwd=self.origin), before)
+        self.assertEqual(self.tags(), [])
+        self.assertFalse(self.gh_log.exists())
+
+        # Retry from the up-to-date checkout; no stray remote tag blocks this version.
+        self.work = current
+        out = self.release("1.7.0")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("rev-parse", "refs/heads/main", cwd=self.origin), head)
+        self.assertEqual(self.git("rev-parse", "refs/tags/v1.7.0^{commit}", cwd=self.origin), head)
+        self.assertEqual(self.gh_log.read_text().count("release create"), 1)
+
     def test_resume_skips_existing_github_release(self):
         self.commit_all()
         self.assertEqual(self.release("1.7.0").returncode, 0)

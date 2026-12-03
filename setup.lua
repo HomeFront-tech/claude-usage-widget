@@ -232,15 +232,23 @@ end
 
 local function writeConfig(dir, new)
   -- Serialize before opening anything; only a complete, closed file replaces the old one.
-  local text = "-- Written by the buddy's setup wizard (Option-click the buddy to run it again).\n"
-    .. "-- Safe to edit by hand; config.example.lua explains every setting.\nreturn " .. ser(new) .. "\n"
-  local path = dir .. "/config.lua"
-  local f = assert(io.open(path .. ".tmp", "w"))
-  local written, writeError = f:write(text)
-  local closed, closeError = f:close()
-  assert(written, writeError)
-  assert(closed, closeError)
-  assert(os.rename(path .. ".tmp", path))
+  local path, f = dir .. "/config.lua", nil
+  local ok, err = pcall(function()
+    local text = "-- Written by the buddy's setup wizard (Option-click the buddy to run it again).\n"
+      .. "-- Safe to edit by hand; config.example.lua explains every setting.\nreturn " .. ser(new) .. "\n"
+    f = assert(io.open(path .. ".tmp", "w"))
+    local written, writeError = f:write(text)
+    local closed, closeError = f:close()
+    f = nil
+    assert(written, writeError)
+    assert(closed, closeError)
+    assert(os.rename(path .. ".tmp", path))
+  end)
+  if not ok then
+    if f then pcall(f.close, f) end
+    os.remove(path .. ".tmp") -- Failed saves must not leave personal settings behind.
+    error(err, 0)
+  end
 end
 
 local function copy(t)

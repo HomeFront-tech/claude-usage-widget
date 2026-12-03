@@ -1,4 +1,5 @@
 config.lua
+config.lua.tmp
 .DS_Store
 __pycache__/
 .superpowers/

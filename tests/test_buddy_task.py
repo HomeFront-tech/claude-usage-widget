@@ -735,9 +735,9 @@ class PermitTest(unittest.TestCase):
             ("Write", {"file_path": "src/app.lua"}, 'Write: {"file_path":"src/app.lua"}'),
             ("MultiEdit", {"file_path": "src/app.lua"}, 'MultiEdit: {"file_path":"src/app.lua"}'),
             ("NotebookEdit", {"notebook_path": "demo.ipynb"}, 'NotebookEdit: {"notebook_path":"demo.ipynb"}'),
-            ("WebFetch", {"url": "https://example.com"}, "https://example.com"),
+            ("WebFetch", {"url": "https://example.com"}, 'WebFetch: {"url":"https://example.com"}'),
             ("mcp__demo__run", {}, "demo / run: {}"),
-            ("Read", {"file_path": "notes.txt"}, "Read: notes.txt"),
+            ("Read", {"file_path": "notes.txt"}, 'Read: {"file_path":"notes.txt"}'),
         ):
             self.assertEqual(bt.permit_summary({"tool_name": tool, "tool_input": args}), expected)
         self.assertEqual(len(bt.permit_summary({"tool_name": "Bash", "tool_input": {"command": "é" * 400}})), 400)

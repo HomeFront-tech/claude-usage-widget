@@ -481,7 +481,8 @@ You can still answer in its Mac window or the Claude app. After about nine and a
 minutes the buttons expire and the normal prompt stays available. A tap first says
 “Passing it on…”; “Allowed” or “Denied” appears when the session receives the decision.
 Replies to the task wait while any permission question is open. Commands and tool
-arguments are shown up to about 3,500 characters, with a count of anything left out.
+arguments are shown in full, with argument keys sorted and hidden characters escaped,
+up to about 3,500 rendered characters, with a count of anything left out.
 A request that doesn't fit only offers **Deny**; read and answer it on the Mac.
 Questions that ask you to choose an answer or leave plan mode stay on the Mac too.
 New sessions with phone approvals block the built-in file tools from reading or changing

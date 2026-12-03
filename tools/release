@@ -51,7 +51,7 @@ if [ "$resume" = false ]; then
   git commit -q -m "Release v$version"
   git tag -a "v$version" -m "v$version"
 fi
-git push -q origin "refs/heads/$branch:refs/heads/$branch" "refs/tags/v$version:refs/tags/v$version"
+git push -q --atomic origin "refs/heads/$branch:refs/heads/$branch" "refs/tags/v$version:refs/tags/v$version"
 if [ "$resume" = true ] && gh release view "v$version" >/dev/null 2>&1; then
   : # Already published; do not create a second release on a retry.
 else
