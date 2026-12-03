@@ -1,6 +1,109 @@
 {
   "releases": [
     {
+      "version": "next",
+      "title": "Honest Numbers",
+      "summary": "Usage totals you can click, a way to see past cache reads, and numbers that say when they're old or partial. Buddy also reads text aloud.",
+      "hero": {
+        "skin": "classic",
+        "wave": true,
+        "lines": [
+          "I got updated!",
+          "I counted everything. Twice.",
+          "Select some text. I'll read it to you."
+        ]
+      },
+      "slides": [
+        {
+          "title": "Totals at a glance",
+          "text": "Five tiles sit above the Tokens chart: Today, 7 days, This month, 30 days and All recorded. Each shows tokens and API value, and a click selects that window.",
+          "scene": {
+            "kind": "card",
+            "rows": [
+              {
+                "label": "Today",
+                "value": "4.2M tokens",
+                "sub": "$38 API value"
+              },
+              {
+                "label": "This month",
+                "value": "61M tokens",
+                "sub": "$540 API value"
+              },
+              {
+                "label": "All recorded",
+                "value": "≥1.2B tokens",
+                "sub": "Cache reads hidden"
+              }
+            ]
+          }
+        },
+        {
+          "title": "See past the cache reads",
+          "text": "Cache reads are usually most of your tokens and flatten everything else. Hide them with one button; API value stays the same. Two new tiles show your cache hit rate and blended price per million tokens.",
+          "scene": {
+            "kind": "card",
+            "rows": [
+              {
+                "label": "Cache reads",
+                "value": "Hidden",
+                "sub": "Every figure says so"
+              },
+              {
+                "label": "Cache hit",
+                "value": "94%",
+                "sub": "Change against the window before"
+              },
+              {
+                "label": "Blended rate",
+                "value": "$0.72 / M tokens",
+                "sub": "Always includes cache reads"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Read it to me",
+          "text": "Select text anywhere, then right-click Buddy and pick Read the selected text out loud. Add read_aloud = true to config.lua for a shortcut (Control-Option-R); press it again to stop.",
+          "scene": {
+            "kind": "bubble",
+            "skin": "classic",
+            "line": "Want me to read that out loud?"
+          }
+        }
+      ],
+      "notes": {
+        "new": [
+          "Totals strip on the Tokens chart: Today, 7 days, This month, 30 days and All recorded, each with tokens and API value. Click one to select that window.",
+          "Cache reads can be hidden from the token figures; API value is unchanged.",
+          "Cache hit and Blended rate tiles, with the change against the window before.",
+          "The model table sorts by the metric you are looking at and shows each model's share.",
+          "Copy puts the table you see on the clipboard, ready to paste into a spreadsheet.",
+          "Buddy can read out loud any text you select, in any app."
+        ],
+        "better": [
+          "The card, the menu bar and Buddy's spoken usage say when numbers are old or a check failed, and when checks stopped for a day or more.",
+          "Prices cover more models and dated model names; a model with no price is listed, not silently counted as free.",
+          "Pace on the Plan limits chart is measured within one reset window and says how long it covers.",
+          "The History tab fills in your plan from Claude only after your latest receipt, and its legend no longer clips.",
+          "Usage alerts fire once per reset window.",
+          "A task message Buddy proposes always asks first; approvals on your phone show every argument.",
+          "Buddy stays quiet about the windows you flip between while either one is a call."
+        ],
+        "fixed": [
+          "Paid amounts in another currency are no longer divided into US-dollar value for the \"x your plan\" line.",
+          "A log file that was replaced or cut short is counted once, not skipped or doubled.",
+          "The archive of older days survives an empty or unreadable file.",
+          "A limit that Claude stopped reporting no longer shows as the chart's default line.",
+          "Hold-to-talk stops after two minutes and can't start once the chat loses focus.",
+          "Forget also clears downloads, transcriptions and lines still on their way.",
+          "Read aloud leaves a newer clipboard copy alone.",
+          "The setup wizard keeps your old settings if a save fails.",
+          "Releases push the branch and the tag together."
+        ]
+      }
+    },
+    {
       "version": "1.18.0",
       "title": "Less Chatter",
       "summary": "Buddy paces his small talk: one remark when you arrive, nothing for a window you flip back to, and no line twice in 40 minutes.",
