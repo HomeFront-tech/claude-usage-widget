@@ -47,8 +47,8 @@ their own permissions, apart from whatever else you run in Hammerspoon (see
 **The usage chart** opens when you click the card. **Tokens** and **Plan limits** come in
 **1D / 5D / 1M / ALL** ranges with a hover readout; **History** shows your whole account.
 
-**Tokens** reads the session logs Claude Code already keeps on your Mac, so it shows
-your history from day one (as far back as Claude Code has kept logs, about 30 days):
+**Tokens** combines Claude Code and Cowork logs with available archived daily totals,
+keeping logged hours and adding only the unlogged remainder of a larger daily total:
 
 ![Tokens chart](docs/tokens.png)
 
@@ -56,7 +56,18 @@ your history from day one (as far back as Claude Code has kept logs, about 30 da
   **Output**, **API value** and **Replies** stacked by model
 - Totals for the range: input, output, cache write and read, replies, sessions, the
   busiest hour or day, and the change from the previous period
-- A table by model: replies, every token type, share, and API value
+- **Today**, **7 days**, **This month**, **30 days**, and **All recorded** totals select
+  matching chart windows. Calendar boundaries use local time; archive remainders sit at
+  noon UTC with estimated type splits (≈). Windows cutting those UTC days are partial
+  (≥), since the remainder’s true hours are unknown. Logged replies and sessions remain
+  at their recorded hours; History keeps its existing monthly allocation
+- **Cache reads: shown / hidden** excludes reads from token figures while keeping their
+  API value. The window and toggle are remembered
+- **Cache hit** and **Blended rate** (US$ per million tokens, including cache reads),
+  with equal-length previous-window changes only with complete Claude Code coverage
+- A table by model sorts and calculates shares by the selected metric
+- **Copy** at the right of the Tokens and History legends copies unrounded tab-separated values,
+  ISO window dates, units and coverage flags to the clipboard
 - **API value** is what those tokens would cost at Anthropic's API list prices. It's a
   sense of scale; a Pro or Max plan doesn't charge per token
 

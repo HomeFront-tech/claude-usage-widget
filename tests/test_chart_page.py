@@ -1,8 +1,10 @@
 """Chart aggregation and the page-side demo boundary, exercised with Node."""
 import json
+import os
 import shutil
 import subprocess
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PAGE = (Path(__file__).resolve().parent.parent / "chart.html").read_text(encoding="utf-8")
@@ -24,12 +26,12 @@ const context = new Proxy({
 const els = {};
 function el(id = "") {
   return {id, children:[], style:{}, hidden:false, className:"", listeners:{},
-    set textContent(value) { this.children = [String(value)]; },
+    set textContent(value) { this.children = value === "" ? [] : [String(value)]; },
     get textContent() { return this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); },
     append(...values) { this.children.push(...values); },
     appendChild(value) { this.append(value); return value; },
     insertRow() { return this.appendChild(el()); }, insertCell() { return this.appendChild(el()); },
-    setAttribute() {}, addEventListener(type, fn) { this.listeners[type] = fn; },
+    attributes:{}, setAttribute(k, v) { this.attributes[k] = String(v); }, addEventListener(type, fn) { this.listeners[type] = fn; },
     get clientWidth() { return 900; },
     get clientHeight() {
       // Final table content and footer wrapping both affect the flex plot height.
@@ -46,6 +48,11 @@ globalThis.window = {devicePixelRatio:2, addEventListener() {}};
 globalThis.getComputedStyle = () => ({getPropertyValue:name => name});
 globalThis.localStorage = {getItem:key => saved[key], setItem:(key, value) => saved[key] = value};
 globalThis.setInterval = () => {};
+const timers = [];
+globalThis.setTimeout = (fn, delay) => { timers.push({fn, delay}); return timers.length; };
+globalThis.clearTimeout = () => {};
+const messages = [];
+window.webkit = {messageHandlers:{chart:{postMessage:msg => messages.push(msg)}}};
 const stats = () => Object.fromEntries(els.stats.children.filter(c => typeof c !== "string")
   .map(c => c.children.map(n => n.textContent)));
 const sample = (t, v, reset = NOW + 3600, name = "Current session") => ({t, v:{[name]:v}, r:{[name]:reset}});
@@ -55,15 +62,16 @@ const hour = (t, id = "session-a", partial = false) => ({t, m:{"claude-sonnet-4-
 
 @unittest.skipUnless(shutil.which("node"), "node isn't installed")
 class ChartPage(unittest.TestCase):
-    def run_js(self, source):
-        result = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30)
+    def run_js(self, source, tz=None):
+        result = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30,
+                                env=dict(os.environ, TZ=tz or "UTC"))
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def page(self, checks, init=None, saved=None):
+    def page(self, checks, init=None, saved=None, tz=None):
         data = {"points": [], "current": {}, "tokens": {}, "demo": False}
         data.update(init or {})
         script = SCRIPT.replace("/*__INIT__*/null", json.dumps(data))
-        self.run_js("const saved = " + json.dumps(saved or {}) + ";\n" + HARNESS + script + checks)
+        self.run_js("const saved = " + json.dumps(saved or {}) + ";\n" + HARNESS + script + checks, tz=tz)
 
     def test_ended_series_default_manual_inspection_and_return(self):
         self.page(r"""
@@ -433,16 +441,11 @@ assert(els.table.textContent.includes("<$0.01"));
 """)
 
     def test_all_includes_earlier_and_desktop_only_history(self):
-        aggregation = SCRIPT[SCRIPT.index("const METRICS ="):SCRIPT.index("function quoteTokens(")]
-        self.run_js('''
-const assert = require("assert");
-const obj = v => v && typeof v === "object" ? v : {};
-const RANGES = [{k:"ALL", label:"all time"}, {k:"1D", span:86400, label:"past day"}];
-let range = "ALL", metric = "tokens";
-const now = Math.floor(Date.now()/3600000)*3600;
+        self.page(r"""
+range = "ALL";
+const now = NOW;
 const row = (days, tokens) => ({t: now-days*86400, m:{"claude-sonnet-4-5":[tokens,0,0,0,1,0]}, s:[]});
-let tokHours = [row(3, 10)], tokDesktop = [row(70, 20), row(40, 30)];
-''' + aggregation + '''
+tokHours = [row(3, 10)]; tokDesktop = [row(70, 20), row(40, 30)];
 let result = buildTokens();
 assert.equal(result.totals[0], 60);
 assert(result.bk.starts[0] <= now-70*86400);
@@ -454,7 +457,411 @@ range = "1D";
 assert.equal(buildTokens().hasPrev, true);
 tokDesktop = [];
 assert.equal(buildTokens().hasPrev, false);
-''')
+""")
+
+    def test_window_totals_against_independent_raw_fixture_count(self):
+        now = int(datetime(2025, 12, 3, 12, tzinfo=timezone.utc).timestamp())
+        # Reviewer p2 and p6 shapes, plus a UTC archive day on the local month edge.
+        hours = [{"t": now - 2 * 86400 + (i - 4) * 3600,
+                  "m": {"model-a": [100, 50, 200, 1000, 7, .01]}, "s": ["a" + str(i)]}
+                 for i in range(10)]
+        hours += [{"t": now - 86400 - 12 * 3600 + i * 3600,
+                   "m": {"model-b": [10, 10, 10, 70, 2, .01]}, "s": ["b" + str(i)]}
+                  for i in range(24)]
+        hours += [{"t": now - 3600, "m": {"model-a": [100, 50, 200, 1000, 3, .01]}, "s": ["today"]},
+                  {"t": now - 80 * 86400, "m": {"model-a": [5, 6, 7, 8, 1, .001]}, "s": []},
+                  {"t": now - 3 * 86400 + 10 * 3600,
+                   "m": {"model-a": [10, 20, 30, 40, 2, .01]}, "s": ["edge"]}]
+        desktop = [{"t": now - 86400, "m": {"desktop": [11, 12, 13, 14, 1, .02]}, "s": []}]
+        days = {"2025-12-01": {"m": {"model-a": [1500, 700, 3000, 20000, 0, .3]}, "e": 1},
+                "2025-12-02": {"m": {"model-b": [400, 400, 400, 2800, 0, .4]}, "e": 1},
+                "2025-11-30": {"m": {"model-a": [200, 200, 200, 400, 0, .2]}, "e": 1}}
+        records = hours + desktop
+        for date, daily in days.items():
+            start = int(datetime.fromisoformat(date).replace(tzinfo=timezone.utc).timestamp())
+            logged = {}
+            for row in hours:
+                if start <= row["t"] < start + 86400:
+                    for model, values in row["m"].items():
+                        acc = logged.setdefault(model, [0] * 6)
+                        for i, value in enumerate(values):
+                            acc[i] += value
+            if sum(sum(v[:4]) for v in logged.values()) < .99 * sum(sum(v[:4]) for v in daily["m"].values()):
+                rest = {model: [max(0, v - logged.get(model, [0] * 6)[i]) if i != 4 else 0
+                                for i, v in enumerate(values)] for model, values in daily["m"].items()}
+                records.append({"t": start + 43200, "m": rest})
+        for zone, offset in [("UTC", 0), ("America/Phoenix", -7), ("Australia/Brisbane", 10)]:
+            local = datetime.fromtimestamp(now, timezone(timedelta(hours=offset)))
+            midnight = local.replace(hour=0, minute=0, second=0)
+            first = min(row["t"] for row in records)
+            bounds = {"today": midnight.timestamp(), "7d": (midnight - timedelta(days=6)).timestamp(),
+                      "month": midnight.replace(day=1).timestamp(), "30d": (midnight - timedelta(days=29)).timestamp(),
+                      "all": first, "1D": now - 23 * 3600, "5D": now - 118 * 3600}
+            expected = {}
+            for key, start in bounds.items():
+                total = [0] * 6
+                for row in records:
+                    if start <= row["t"] <= now:
+                        for values in row["m"].values():
+                            for i, value in enumerate(values):
+                                total[i] += value
+                expected[key] = {"from": start, "totals": total}
+            checks = "const fixture=" + json.dumps({"hours": hours, "desktop": desktop, "days": days}) + ";\n"
+            checks += "const expected=" + json.dumps(expected) + ";\n"
+            checks += r"""
+view="tokens"; tokHours=fixture.hours; tokDesktop=fixture.desktop; archive={days:fixture.days};
+for (const hidden of [false,true]) for (const [key, want] of Object.entries(expected)) {
+  hideCacheReads=hidden; tokenWindow=key.length===2 && key.endsWith("D") ? "" : key;
+  if (!tokenWindow) range=key;
+  for (const m of ["tokens","cost","output","replies"]) {
+    metric=m; render();
+    assert.equal(TK.from,want.from);
+    TK.totals.forEach((v,i)=>assert(Math.abs(v-want.totals[i])<1e-9, key+" field "+i));
+    const total=m==="tokens" ? want.totals.slice(0,4).reduce((a,b)=>a+b,0)-(hidden?want.totals[3]:0)
+      : want.totals[m==="cost"?5:m==="output"?1:4];
+    assert.equal(els.price.children[0].replace(/^[≥≈]/,""),m==="cost"?money(total):big(total));
+    for (const [i,label] of ["Input","Output","Cache write","Cache read","Replies"].entries())
+      assert.equal(stats()[label].replace(/^[≥≈]/,""),big(want.totals[i]));
+    assert.equal(stats()["API value"].replace(/^[≥≈]/,""),money(want.totals[5]));
+    const column=m==="tokens"?tokenLabel():m==="cost"?"API value":m==="output"?"Output":"Replies";
+    assert(Math.abs(tableExport.rows.reduce((n,r)=>n+r[tableExport.headers.indexOf(column)],0)-total)<1e-9);
+    assert(Math.abs(TK.bars.reduce((n,b)=>n+b.total,0)-total)<1e-9);
+    if (tokenWindow) {
+      const tile=els.totals.children[TOKEN_WINDOWS.findIndex(w=>w.k===key)];
+      assert.equal(tile.attributes["aria-pressed"],"true");
+      const tokens=want.totals.slice(0,4).reduce((a,b)=>a+b,0)-(hidden?want.totals[3]:0);
+      assert.equal(tile.children[1].children[0].replace(/^[≥≈]/,""),big(tokens)+" tokens");
+      assert.equal(tile.children[2].textContent.replace(/^[≥≈]/,""),money(want.totals[5])+" API value");
+    }
+  }
+}
+els.ranges.children[0].onclick(); assert.equal(tokenWindow,""); assert.equal(saved.range,"1D");
+assert(els.totals.children.every(b=>b.attributes["aria-pressed"]==="false"));
+els.totals.children[0].onclick(); assert.equal(saved.tokenWindow,"today");
+assert(els.ranges.children.every(b=>b.className!=="on"));
+view="limits"; render(); assert(els.totals.hidden);
+"""
+            with self.subTest(zone=zone):
+                self.page(checks, tz=zone)
+
+    def test_reviewer_p2_p6_remainders_preserve_hours_replies_and_sessions(self):
+        for zone, probe in [("UTC", "p2"), ("Australia/Brisbane", "p6")]:
+            self.page("const probe=" + json.dumps(probe) + ";" + r"""
+const y=Math.floor(NOW/86400)*86400-86400;
+const p2=probe==="p2", row=p2?[100,50,200,1000,7,.01]:[10,10,10,70,2,.01];
+tokHours=Array.from({length:p2?10:24},(_,i)=>({t:y+(i+(p2?8:0))*3600,m:{model:row},s:["s"+i]}));
+tokHours.push({t:NOW-3600,m:{model:p2?[100,50,200,1000,3,.01]:row},s:["today"]});
+const daily=p2?[1500,700,3000,20000,0,.3]:[400,400,400,2800,0,.4];
+archive={days:{"2025-12-02":{m:{model:daily},e:1}}};
+const original=JSON.stringify(archive), data=tokenData();
+const full=aggregateTokens({from:y,to:y+86400-.001},data,METRICS[0],data.slots);
+for (const k of [0,1,2,3,5]) assert(Math.abs(full.totals[k]-daily[k])<1e-9);
+assert.equal(full.totals[4],p2?70:48); assert.equal(full.sessions.size,p2?10:24);
+assert(!full.partial); assert(full.costEstimated); assert.equal(JSON.stringify(archive),original);
+view="tokens";
+for (const key of ["today",""]) {
+  if (p2 && key==="today") continue;
+  tokenWindow=key; range="1D"; metric="tokens"; render();
+  assert(TK.partial); assert(els.price.textContent.startsWith("≥"));
+  const inside=tokHours.filter(h=>h.t>=TK.from&&h.t<=TK.to);
+  assert.equal(TK.totals[4],inside.reduce((n,h)=>n+h.m.model[4],0));
+  assert.equal(TK.sessions.size,inside.length);
+  assert.equal(TK.bars.filter(b=>b.total).length,inside.length);
+  assert.equal(TK.bars.reduce((n,b)=>n+b.sess.size,0),inside.length);
+}
+range="5D"; tokenWindow=""; metric="replies"; render();
+assert.equal(TK.totals[4],p2?73:50);
+assert(!els.price.textContent.startsWith("≈"));
+// Remainders are per model and field, clamped at zero, and don't mutate source arrays.
+tokHours=[{t:y,m:{a:[90,20,0,0,4,.1],b:[5,0,0,0,2,.01]},s:[]}];
+archive={days:{"2025-12-02":{m:{a:[80,40,50,300,0,.5],c:[3,4,5,6,0,.02]},e:1}}};
+const rest=historyRecords().recs.find(r=>r.src==="stats");
+assert.deepEqual(rest.m.a,[0,20,50,300,0,.4]);
+assert.deepEqual(rest.m.c,[3,4,5,6,0,.02]);
+assert(historyRecords().recs.some(r=>r.m.b));
+""", tz=zone)
+
+    def test_history_monthly_allocation_stays_unchanged_at_timezone_edges(self):
+        for zone in ["UTC", "America/Phoenix", "Australia/Brisbane"]:
+            self.page(r"""
+const edge=Date.UTC(2025,10,30)/1000;
+tokHours=[{t:edge+23*3600,m:{a:[10,20,30,40,7,.01]},s:["edge"]},
+  {t:NOW,m:{a:[1,2,3,4,1,.001]},s:["today"]}];
+archive={days:{"2025-11-30":{m:{a:[100,200,300,400,0,.1]},e:1}}};
+view="history"; render();
+// Before the remainder fix, this entire daily row belonged to November in all three zones.
+const november=TK.months.find(m=>new Date(m.t*1000).getMonth()===10);
+const december=TK.months.find(m=>new Date(m.t*1000).getMonth()===11);
+assert.deepEqual(november.tok,[100,200,300,400,0,.1]);
+assert.deepEqual(december.tok,[1,2,3,4,1,.001]);
+assert.equal(TK.promptTotal,0); assert.equal(TK.sessionTotal,2);
+assert.equal(november.sessions,new Date((edge+23*3600)*1000).getMonth()===10?1:0);
+assert.equal(december.sessions,new Date((edge+23*3600)*1000).getMonth()===10?1:2);
+assert.equal(tableExport.rows.find(r=>r[2].startsWith("Nov"))[7],1000);
+assert.equal(tableExport.rows.find(r=>r[2].startsWith("Dec"))[7],10);
+assert.equal(tableExport.rows.at(-1)[7],1010);
+""", tz=zone)
+
+    def test_previous_coverage_requires_code_and_suppresses_headline(self):
+        self.page(r"""
+view="tokens"; metric="tokens"; tokenWindow="30d";
+const row=(n)=>({t:NOW-n*86400,m:{model:[10,20,30,40,1,.01]},s:[]});
+tokHours=Array.from({length:25},(_,i)=>row(i));
+tokDesktop=Array.from({length:91},(_,i)=>row(i)); render();
+assert(!TK.fullPrev); assert.equal(els.chg.textContent,"");
+assert(!stats()["Cache hit"].includes("vs before")); assert(!stats()["Blended rate"].includes("vs before"));
+tokDesktop=[]; tokHours=Array.from({length:40},(_,i)=>row(i));
+for (const key of ["30d",""]) {
+  tokenWindow=key; range="1M"; render();
+  assert(!TK.fullPrev); assert.equal(els.chg.textContent,"");
+}
+tokHours=Array.from({length:91},(_,i)=>row(i)); tokenWindow="30d"; render();
+assert(TK.fullPrev); assert(els.chg.textContent.includes("vs the 30 days before"));
+""")
+
+    def test_bucket_markers_and_archive_type_estimates(self):
+        self.page(r"""
+view="tokens"; tokenWindow="7d";
+tokHours=[{t:NOW,m:{model:[1000,2000,3000,4000,20,.1]},s:[]},hour(NOW-86400,"partial",true)];
+render(); assert(TK.partial); assert(els.price.textContent.startsWith("≥"));
+assert(!stats().Busiest.includes("≥"));
+tokHours=[hour(NOW-86400)];
+archive={days:{"2025-12-02":{m:{"claude-sonnet-4-5":[1000,200,300,400,0,.2]},e:1}}};
+for (const m of ["tokens","output","replies"]) {
+  metric=m; render();
+  for (const label of ["Input","Output","Cache write","Cache read"]) assert(stats()[label].startsWith("≈"));
+  assert(!stats().Replies.startsWith("≈"));
+  assert.equal(els.price.textContent.startsWith("≈"),m==="output");
+  const cells=els.table.children[0].children[1].children;
+  assert(!cells[1].textContent.startsWith("≈"));
+  for (const i of [2,3,4,5]) assert(cells[i].textContent.startsWith("≈"));
+  assert(!cells[6].textContent.startsWith("≈"));
+}
+hideCacheReads=true; metric="tokens"; render(); assert(els.price.textContent.startsWith("≈"));
+const head=els.table.children[0].children[0].children;
+assert.equal(head.at(-2).textContent,"Share"); assert.equal(head.at(-2).title,"Share of tokens excl. cache reads");
+view="history"; render();
+for (const r of els.table.children[0].children.slice(1)) if (r.children[6].textContent!=="–")
+  assert(r.children[6].textContent.startsWith("≈"));
+""")
+
+    def test_tiles_cache_totals_only_and_redraw_does_no_aggregation(self):
+        self.page(r"""
+view="tokens"; tokenWindow="7d"; tokHours=[hour(NOW),hour(NOW-86400)];
+const original=aggregateTokens, boundsOriginal=tokenBounds;
+let calls=[], requested=[];
+aggregateTokens=(b,...args)=>{calls.push(b);return original(b,...args);};
+tokenBounds=(...args)=>{requested.push(args);return boundsOriginal(...args);};
+render(); assert.equal(calls.length,7);
+assert(calls.slice(2).every(b=>b.bk===null)); assert(requested.slice(1).every(args=>args[3]===true));
+calls=[]; requested=[]; metric="output"; render(); assert.equal(calls.length,2);
+calls=[]; redraw(); els.wrap.listeners.mousemove({clientX:100,clientY:100});
+assert.equal(calls.length,0);
+tokenWindow="month"; render(); assert.equal(calls.length,2);
+calls=[]; hideCacheReads=true; render(); assert.equal(calls.length,7);
+calls=[]; Date.now=()=> (NOW+60)*1000; render(); assert.equal(calls.length,7);
+calls=[]; tokHours=[...tokHours,hour(NOW-3600)]; render(); assert.equal(calls.length,7);
+// Empty redraws must not rebuild records either.
+tokHours=[]; tokDesktop=[]; archive={}; render();
+historyRecords=()=>{throw new Error("redraw rebuilt records");}; redraw();
+""")
+
+    def test_polished_labels_deltas_and_focus_order(self):
+        self.page(r"""
+view="tokens"; tokHours=Array.from({length:100},(_,i)=>hour(NOW-i*86400));
+for (const [key,span] of [["today","12 h"],["7d","7 days"],["month","3 days"],["30d","30 days"]]) {
+  tokenWindow=key; render();
+  assert(els.chg.textContent.includes("the "+span+" before"));
+  assert.equal(els.since.textContent.includes(":"),key==="today");
+}
+Date.now=()=> (NOW-5*3600)*1000;
+for (const [key,span] of [["7d","7 days"],["month","3 days"],["30d","30 days"]]) {
+  tokenWindow=key; render(); assert(els.chg.textContent.includes("the "+span+" before"));
+}
+Date.now=()=> (NOW+3*3600)*1000; tokenWindow="today"; render();
+assert(els.chg.textContent.includes("the 15 h before"));
+Date.now=()=>NOW*1000;
+tokenWindow=""; range="5D"; render(); assert(els.chg.textContent.includes("previous equal-length window"));
+for (const hidden of [false,true]) {
+  hideCacheReads=hidden; tokenWindow="7d"; render();
+  for (const tile of els.totals.children) {
+    assert.equal(tile.children.length,3); assert(tile.children[1].textContent.includes("tokens"));
+    assert(!tile.children[2].textContent.includes("US$"));
+    assert.equal(tile.children[1].textContent.includes("excl. cache reads"),hidden);
+  }
+}
+const base={totals:[20,40,40,140,1,.00048],previous:{totals:[10,30,20,70,1,.00013]},fullPrev:true};
+let eff=Object.fromEntries(efficiencyStats(base).map(r=>r.slice(0,2)));
+assert.equal(eff["Cache hit"],"70% · no change vs before");
+assert.equal(eff["Blended rate"],"$2.00 / M tokens · +$1.00 vs before");
+base.previous.totals=[20,40,40,140,1,.0004799];
+eff=Object.fromEntries(efficiencyStats(base).map(r=>r.slice(0,2)));
+assert(eff["Blended rate"].includes("no change")); assert(!eff["Blended rate"].includes("+<$"));
+base.totals=[20,40,40,140,1,.00048]; base.previous.totals=[19.2,40,39.2,141.6,1,.0004752];
+eff=Object.fromEntries(efficiencyStats(base).map(r=>r.slice(0,2)));
+assert(eff["Cache hit"].includes("−0.8 pts vs before"));
+assert(eff["Blended rate"].includes("+$0.02 vs before"));
+setStats(efficiencyStats(base));
+const rate=els.stats.children.find(d=>d.children[0].textContent==="Blended rate");
+assert(rate.title.includes("including cache reads")); assert.equal(rate.children[1].children.at(-1).className,"before");
+// A daily archive origin uses dates even if local noon is shifted.
+tokHours=[]; archive={days:{"2025-06-01":{m:{model:[1,2,3,4,0,.01]},e:1}}};
+tokenWindow="all"; render(); assert(!els.since.textContent.includes(":"));
+""")
+        positions = [PAGE.index('id="' + name + '"') for name in
+                     ["views", "sub", "cacheControl", "ranges", "totals"]]
+        self.assertEqual(positions, sorted(positions))
+        self.assertLess(PAGE.index('id="wrap"'), PAGE.index('id="copyControl"'))
+        self.assertLess(PAGE.index('id="copyControl"'), PAGE.index('id="tip"'))
+        self.assertIn('.copy { position: absolute;', PAGE)
+        self.assertIn('.totals button { height: 90px; }', PAGE)
+
+    def test_local_windows_dst_edges_and_old_saved_ranges(self):
+        self.page(r"""
+assert.equal(tokenWindow,""); assert.equal(range,"5D");
+const data=tokenData();
+for (const date of ["2025-03-09T12:00:00-06:00","2025-11-02T12:00:00-07:00","2025-01-01T12:00:00-07:00"]) {
+  const now=Date.parse(date)/1000;
+  const today=tokenBounds("today",now,data), month=tokenBounds("month",now,data);
+  assert.equal(new Date(today.from*1000).getHours(),0);
+  assert.equal(new Date(month.from*1000).getDate(),1);
+  assert.equal(new Date(month.from*1000).getHours(),0);
+  const week=tokenBounds("7d",now,data), thirty=tokenBounds("30d",now,data);
+  assert.equal(week.bk.starts.length,7); assert.equal(thirty.bk.starts.length,30);
+  for (const t of week.bk.starts) assert.equal(new Date(t*1000).getHours(),0);
+  assert.equal(week.bk.indexOf(week.from-1),-1); assert.equal(week.bk.indexOf(now+1),-1);
+  const before=tokenBounds("7d",now+86400,data);
+  if (date.includes("03-09")) assert(before.bk.starts.some((t,i,a)=>i && t-a[i-1]===23*3600));
+  if (date.includes("11-02")) assert(before.bk.starts.some((t,i,a)=>i && t-a[i-1]===25*3600));
+}
+const bounds=tokenBounds("today",NOW,data);
+tokHours=[hour(bounds.from-3600),hour(bounds.from),hour(NOW),hour(NOW+3600)];
+assert.equal(buildTokens("today").totals[0],200);
+""", saved={"range":"5D"}, tz="America/Denver")
+        self.page('assert.equal(tokenWindow,"month"); assert(hideCacheReads);',
+                  saved={"range":"ALL","tokenWindow":"month","hideCacheReads":"true"})
+
+    def test_hidden_cache_series_table_metric_shares_and_stable_ties(self):
+        self.page(r"""
+view="tokens"; tokenWindow="today";
+const long="claude-a-very-long-neutral-model-name";
+tokHours=[{t:NOW,m:{"heavy-cache":[1,2,3,9000,1,1],
+  [long]:[100,200,300,0,3,5],"zero-b":[0,0,0,0,0,0],"zero-a":[0,0,0,0,0,0]},s:[]}];
+render(); assert.equal(tokenRows(TK)[0][0],"heavy-cache");
+const cost=TK.totals[5]; els.cacheReads.onclick();
+assert(hideCacheReads); assert.equal(saved.hideCacheReads,"true");
+assert.equal(els.cacheReads.attributes["aria-pressed"],"true");
+assert(!TK.seriesList.some(s=>s.name==="Cache read"));
+assert.equal(TK.bars.reduce((n,b)=>n+b.total,0),606);
+assert.equal(TK.totals[5],cost);
+assert(els.price.textContent.includes("excl. cache reads"));
+assert(els.footR.textContent.includes("API value still includes them"));
+assert(!tableExport.headers.includes("Cache read"));
+assert.equal(tokenRows(TK)[0][0],long);
+metric="cost"; render();
+assert.equal(tokenRows(TK)[0][0],long);
+assert.deepEqual(tokenRows(TK).slice(-2).map(r=>r[0]),["zero-a","zero-b"]);
+assert.equal(tableExport.rows[0][tableExport.headers.indexOf("Share")],5/6*100);
+const table=els.table.children.find(c=>typeof c!=="string");
+assert.equal(table.children[1].children[0].title,long);
+hideCacheReads=false; render(); assert.equal(tokenRows(TK)[0][0],long);
+assert.equal(TK.bars.reduce((n,b)=>n+b.total,0),cost);
+tokHours=[{t:NOW,m:{"zero-b":[1,0,0,0,1,0],"zero-a":[1,0,0,0,1,0]},s:[]}]; render();
+assert.equal(tableExport.rows[0][tableExport.headers.indexOf("Share")],null);
+assert(!els.table.textContent.includes("NaN"));
+""")
+
+    def test_efficiency_uses_raw_tokens_and_only_complete_previous_windows(self):
+        self.page(r"""
+view="tokens"; tokenWindow="today";
+const from=tokenBounds("today",NOW,tokenData()).from, span=NOW-from;
+tokHours=[hour(from-span-3600),{t:from-3600,m:{"model":[10,30,20,70,1,.00013]},s:[]},
+  {t:NOW,m:{"model":[20,40,40,140,1,.00048]},s:[]}];
+render(); assert(TK.fullPrev);
+assert(stats()["Cache hit"].startsWith("70%"));
+assert(stats()["Cache hit"].includes("vs before"));
+const label="Blended rate";
+assert(stats()[label].startsWith("$2.00"));
+const before=stats(); hideCacheReads=true; render();
+assert.equal(stats()[label],before[label]); assert.equal(stats()["Cache hit"],before["Cache hit"]);
+tokHours.shift(); render(); assert(!TK.fullPrev); assert(!stats()[label].includes("vs before"));
+tokHours.unshift(hour(from-span-3600)); tokHours[1].r=true; render();
+assert(!TK.fullPrev); assert(!stats()[label].includes("vs before"));
+tokenWindow="all"; render(); assert(!TK.fullPrev);
+tokHours=[]; tokDesktop=[hour(NOW,"desktop",true)]; render(); assert(TK.partial);
+assert(els.price.textContent.startsWith("≥"));
+tokHours=[]; tokDesktop=[]; archive={}; render();
+assert.equal(stats()[label],"–"); assert.equal(stats()["Cache hit"],"–");
+assert(els.totals.children.every(c=>c.children[1].textContent==="–"));
+assert(els.price.textContent.startsWith("–"));
+""")
+
+    def test_copy_tables_raw_safe_visible_data_and_confirmation(self):
+        self.page(r"""
+view="tokens"; tokenWindow="today";
+tokHours=[{t:NOW,m:{"=danger\tmodel\nα":[101,20,30,40,1,.00512345]},s:["private-session"],r:true}];
+render(); els.copyTable.onclick();
+assert.equal(messages.length,1); assert.equal(messages[0].type,"copy");
+const text=messages[0].text;
+const parsed=text.split("\n").map(r=>r.split("\t"));
+assert.deepEqual(parsed[1],tableExport.headers);
+assert.equal(parsed[2][parsed[1].indexOf("tokens")],"191");
+assert.equal(parsed[2][parsed[1].indexOf("API value")],"0.00512345");
+const visible=els.table.children[0].children[1].children;
+assert.equal(visible[6].textContent,"≥191"); assert.equal(visible[7].textContent,"100%");
+assert(parsed.every(row=>row===parsed[0]||row.length===parsed[1].length));
+assert(text.startsWith("unit\ttokens; US$ at list prices"));
+assert(text.includes("Window start\tWindow end\tModel"));
+assert(text.includes("'"+"=danger model α")); assert(text.includes("0.00512345"));
+assert(text.includes("2025-12-03T00:00:00.000Z"));
+assert(text.includes("≥ partial")); assert(!text.includes("private-session"));
+assert.equal(els.copyTable.textContent,"Copied"); assert.equal(timers.at(-1).delay,2000);
+timers.at(-1).fn(); assert.equal(els.copyTable.textContent,"Copy");
+for (const value of ["=SUM(1)","+cmd","-cmd","@cmd"]) assert(tsvCell(value).startsWith("'"));
+for (const value of [-12,2.125,"-12.2","+1e3"]) assert(!tsvCell(value).startsWith("'"));
+view="history";
+billing=normBilling({currency:"US$",charges:[{date:"2025-12-01",to:"2026-01-01",plan:"@Example",amount:12.345}]});
+render(); els.copyTable.onclick();
+const history=messages.at(-1).text;
+assert(history.includes("'@Example")); assert(history.includes("12.345"));
+assert(history.includes("0.00512345")); assert(history.includes("All time"));
+assert(history.includes("≥ partial")); assert(!history.includes("private-session"));
+assert.equal(tableExport.rows.length,TK.months.length+1);
+view="limits"; render(); assert(els.copyControl.hidden);
+""")
+
+    def test_new_elements_demo_and_wrapping_layout(self):
+        self.page(r"""
+view="tokens";
+for (const w of TOKEN_WINDOWS) {
+  tokenWindow=w.k; render();
+  assert(els.totals.children.every(c=>c.children[1].textContent!=="–"));
+  assert.notEqual(stats()["Cache hit"],"–");
+  assert.notEqual(stats()["Blended rate"],"–");
+  assert(tableExport.rows.length);
+}
+""", init={"demo":True})
+        self.assertIn('role="group" aria-label="Token totals by window"', PAGE)
+        self.assertIn('.totals { display: flex; flex-wrap: wrap;', PAGE)
+        self.assertIn('flex: 1 1 120px', PAGE)
+
+    def test_features_work_independently(self):
+        self.page(r"""
+view="tokens"; range="1D"; tokenWindow="month"; hideCacheReads=true;
+tokHours=[hour(NOW),hour(NOW-86400*2)];
+for (const only of Object.keys(FEATURES)) {
+  for (const key of Object.keys(FEATURES)) FEATURES[key]=key===only;
+  render();
+  assert.equal(els.totals.hidden,only!=="totals");
+  assert.equal(els.cacheControl.hidden,only!=="cacheReads");
+  assert.equal(els.copyControl.hidden,only!=="copy");
+  assert.equal(!!stats()["Cache hit"],only==="efficiency");
+  assert.equal(TK.totals[0],only==="totals"?200:100);
+  assert.equal(TK.bars.reduce((n,b)=>n+b.total,0),only==="totals"?380:only==="cacheReads"?150:190);
+  els.copyTable.onclick();
+}
+assert.equal(messages.length,1);
+""")
 
     def test_demo_ignores_live_sample(self):
         handler = next(line for line in SCRIPT.splitlines() if line.startswith("window.onPoint ="))

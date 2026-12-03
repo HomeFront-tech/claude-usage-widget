@@ -64,7 +64,10 @@ function K.open(opts)
 
   local uc = hs.webview.usercontent.new("chart")
   uc:setCallback(function(msg)
-    if (msg.body or {}).type == "close" then
+    local body = type(msg.body) == "table" and msg.body or {}
+    if body.type == "copy" and type(body.text) == "string" then
+      hs.pasteboard.setContents(body.text)
+    elseif body.type == "close" then
       K.closeTimer = hs.timer.doAfter(0, function()
         if K.wv then K.wv:delete() end
         K.wv = nil

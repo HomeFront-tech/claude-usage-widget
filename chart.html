@@ -37,6 +37,17 @@
   .stat span { display: block; color: var(--muted); font-size: var(--text-small); text-transform: uppercase; letter-spacing: .06em; }
   .stat b { font-size: 13px; font-weight: 600; }
   .stat b.warn { color: var(--down); }
+  .totals { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 16px 0; flex: none; }
+  .totals button { flex: 1 1 120px; min-width: 0; text-align: left; border: 1px solid var(--line); } /* five across down to a 760px window */
+  .totals button > span, .totals button > b, .totals button > small { display: block; }
+  .totals button { height: 90px; }
+  .totals button b { height: 36px; }
+  .totals button b small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  .stat .before { color: var(--muted); font-weight: 400; }
+  .totals button small { font-size: 11px; font-weight: 400; }
+  .totals button.on { border-color: var(--accent); }
+  .copy { position: absolute; right: 16px; top: 0; z-index: 1; padding: 0; }
+  .copy button { padding: 1px 8px; font-size: 11px; font-weight: 400; } /* stays clear of the top axis label */
   .wrap { position: relative; flex: 1; min-height: 200px; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
   .legend { position: absolute; left: 16px; top: 8px; right: 80px; font-size: 12px; color: var(--muted); pointer-events: none; white-space: nowrap; overflow: hidden; }
@@ -84,9 +95,11 @@
     <span class="ticker">CLAUDE</span>
     <div class="tabs view" id="views" role="tablist" aria-label="View"></div>
     <div class="tabs" id="sub" role="tablist"></div>
+    <div class="tabs" id="cacheControl" hidden><button id="cacheReads" aria-pressed="false">Cache reads: shown</button></div>
     <span class="spacer"></span>
     <div class="tabs" id="ranges" role="tablist" aria-label="Time range"></div>
   </div>
+  <div class="tabs totals" id="totals" role="group" aria-label="Token totals by window"></div>
   <div class="quote">
     <span class="price" id="price">–</span>
     <span class="chg" id="chg"></span>
@@ -97,6 +110,7 @@
   <div class="wrap" id="wrap">
     <canvas id="cv"></canvas>
     <div class="legend" id="legend"></div>
+    <div class="tabs copy" id="copyControl" hidden><button id="copyTable">Copy</button></div>
     <div class="tip" id="tip" hidden></div>
     <div class="empty" id="empty" hidden></div>
   </div>
@@ -113,6 +127,8 @@ const post = (msg) => { try { window.webkit.messageHandlers.chart.postMessage(ms
 const store = { get(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } },
                 set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
 
+// Build-ahead features can be reviewed independently without changing data collection.
+const FEATURES = { totals: true, cacheReads: true, metricTable: true, efficiency: true, copy: true };
 let current = obj(INIT.current);
 let points = (INIT.points || []).filter(p => p && p.t && p.v).map(p => ({ t: p.t, v: obj(p.v), r: obj(p.r) }));
 let tokHours = toHours(obj(INIT.tokens).hours);
@@ -125,6 +141,9 @@ points.sort((a, b) => a.t - b.t);
 
 let view = store.get("view", "tokens");
 let range = store.get("range", "1D");
+// Keep token presets separate so old range values and Plan limits retain their meaning.
+let tokenWindow = store.get("tokenWindow", "");
+let hideCacheReads = store.get("hideCacheReads", "false") === "true";
 let series = store.get("series", "Current session");
 let seriesPicked = false; // an ended series is inspectable, but never restored as the default
 let metric = store.get("metric", "tokens");
@@ -149,10 +168,12 @@ function tabs(el, items, value, onPick) {
 }
 function setStats(list) {
   const el = $("stats"); el.textContent = "";
-  for (const [k, v, w] of list) {
-    const d = document.createElement("div"); d.className = "stat";
+  for (const [k, v, w, title] of list) {
+    const d = document.createElement("div"); d.className = "stat"; if (title) d.title = title;
     const s = document.createElement("span"); s.textContent = k;
-    const val = document.createElement("b"); val.textContent = v; if (w) val.className = "warn";
+    const val = document.createElement("b"); val.textContent = v.replace(/ vs before$/, "");
+    if (v.endsWith(" vs before")) { const note = document.createElement("small"); note.className = "before"; note.textContent = " vs before"; val.append(note); }
+    if (w) val.className = "warn";
     d.append(s, val); el.appendChild(d);
   }
 }
@@ -271,61 +292,178 @@ function tokBuckets(now, from) {
            indexOf: (t) => { if (!weekly) return pos.get(midnight(t)) ?? -1;
                               let i = -1; for (let j = 0; j < starts.length && starts[j] <= t; j++) i = j; return i; } };
 }
-function metricValue(v, M) { return M.k === "tokens" ? v[0] + v[1] + v[2] + v[3] : (v[M.idx] || 0); }
-function buildTokens() {
-  const now = Date.now() / 1000;
-  const M = METRICS.find(m => m.k === metric) || METRICS[0];
-  const bk = tokBuckets(now), slots = modelSlots();
-  const seriesList = M.split === "type" ? TYPES.map(t => ({ key: t.name, name: t.name, slot: t.slot }))
-    : [...new Map(Object.values(slots.map).map(s => [s.key, s])).values()];
-  const bars = bk.starts.map(t => ({ t, seg: {}, total: 0, sess: new Set(), partial: false }));
-  const byModel = {}, totals = [0, 0, 0, 0, 0, 0], sessions = new Set();
-  let prevTotal = 0, firstStart = bk.starts[0], span = (bk.starts[bk.starts.length - 1] + bk.size) - firstStart;
-  for (const h of allHours()) {
-    if (h.t >= firstStart - span && h.t < firstStart) {
-      for (const v of Object.values(h.m)) prevTotal += metricValue(v, M);
-      continue;
-    }
-    const i = bk.indexOf(h.t);
-    if (i < 0) continue;
-    const b = bars[i];
-    b.partial = b.partial || !!h.r;
-    for (const [id, v] of Object.entries(h.m)) {
-      if (M.split === "type") for (const ty of TYPES) b.seg[ty.name] = (b.seg[ty.name] || 0) + v[ty.idx];
-      else { const key = slots.map[id] ? slots.map[id].key : "_other"; b.seg[key] = (b.seg[key] || 0) + v[M.idx]; }
-      b.total += metricValue(v, M);
-      for (let k = 0; k < 6; k++) totals[k] += v[k];
-      const row = byModel[id] = byModel[id] || [0, 0, 0, 0, 0, 0];
-      for (let k = 0; k < 6; k++) row[k] += v[k];
-    }
-    for (const s of h.s) { b.sess.add(s); sessions.add(s); }
+const TOKEN_WINDOWS = [
+  { k: "today", text: "Today" }, { k: "7d", text: "7 days" },
+  { k: "month", text: "This month" }, { k: "30d", text: "30 days" }, { k: "all", text: "All recorded" },
+];
+const cacheHidden = () => FEATURES.cacheReads && hideCacheReads;
+const tokenCount = (v) => sum4(v) - (cacheHidden() ? v[3] : 0);
+const tokenLabel = () => "tokens" + (cacheHidden() ? " excl. cache reads" : "");
+function metricValue(v, M) { return M.k === "tokens" ? tokenCount(v) : (v[M.idx] || 0); }
+const tokenMark = (T, kind = "tokens") => T.partial ? "≥" : kind === "replies" ? ""
+  : T.estimated || ((kind === "cost" || kind === "output" || kind === "type" || (kind === "tokens" && cacheHidden())) && T.costEstimated) ? "≈" : "";
+function tokenData() {
+  const data = historyRecords();
+  data.now = Date.now() / 1000;
+  data.first = [...data.recs, ...data.prompts].reduce((v, r) => Math.min(v, r.t), data.now);
+  data.firstCode = [...data.recs.filter(r => !r.desktop), ...data.prompts].reduce((v, r) => Math.min(v, r.t), data.now);
+  data.slots = modelSlots(data.recs);
+  data.tokenDays = new Set(data.recs.filter(r => !r.desktop).map(r => Math.floor(r.t / 86400)));
+  return data;
+}
+function tokenBounds(key, now, data, totalsOnly = false) {
+  const preset = FEATURES.totals && TOKEN_WINDOWS.find(w => w.k === key);
+  if (!preset) {
+    const bk = range === "ALL" ? tokBuckets(now, data.first) : tokBuckets(now);
+    return { from: bk.starts[0], to: now, bk, label: bk.label, all: range === "ALL" };
   }
-  return { M, bk, bars, seriesList, byModel, totals, sessions, partial: bars.some(b => b.partial), prevTotal, slots, now, hasPrev: range !== "ALL" && firstTokenTime(firstStart) < firstStart };
+  const d = new Date(now * 1000); d.setHours(0, 0, 0, 0);
+  if (key === "month") d.setDate(1);
+  if (key === "7d" || key === "30d") d.setDate(d.getDate() - (key === "7d" ? 6 : 29));
+  const from = key === "all" ? data.first : d.getTime() / 1000;
+  let bk;
+  if (totalsOnly) bk = null;
+  else if (key === "all") bk = tokBuckets(now, from);
+  else {
+    const daily = key !== "today", size = daily ? 86400 : 3600, starts = [];
+    for (let t = from; t <= now;) {
+      starts.push(t);
+      if (daily) { const next = new Date(t * 1000); next.setDate(next.getDate() + 1); t = next.getTime() / 1000; }
+      else t += size;
+    }
+    bk = { starts, daily, size, indexOf: t => {
+      if (t < from || t > now) return -1;
+      // Local days can be 23 or 25 hours across DST.
+      let lo = 0, hi = starts.length;
+      while (lo + 1 < hi) { const mid = (lo + hi) >> 1; if (starts[mid] <= t) lo = mid; else hi = mid; }
+      return lo;
+    } };
+  }
+  if (bk) bk.label = preset.text;
+  return { from, to: now, bk, daily: key !== "today", label: preset.text, all: key === "all" };
+}
+// One aggregate for the header, bars, model table, presets and previous-window stats.
+// Only the unlogged daily remainder sits at noon UTC; cut days are lower bounds.
+function aggregateTokens(bounds, data, M, slots) {
+  const { from, to, bk } = bounds;
+  const daily = bk ? bk.daily : bounds.daily !== false;
+  const bars = bk ? bk.starts.map(t => ({ t, seg: {}, total: 0, sess: new Set(), partial: false })) : [];
+  const totals = [0, 0, 0, 0, 0, 0], byModel = {}, sessions = new Set();
+  let partial = false, estimated = false, costEstimated = false, count = 0;
+  for (const r of data.recs) {
+    if (r.t < from || r.t > to) continue;
+    count++;
+    partial = partial || r.src === "partial";
+    estimated = estimated || r.src === "est" || (r.src === "stats" && !daily);
+    costEstimated = costEstimated || r.src === "stats";
+    const b = bk ? bars[bk.indexOf(r.t)] : null;
+    if (b) {
+      b.partial = b.partial || r.src === "partial";
+      b.estimated = b.estimated || r.src === "est" || (r.src === "stats" && !bk.daily);
+      b.costEstimated = b.costEstimated || r.src === "stats";
+    }
+    for (const id of r.s) { sessions.add(id); if (b) b.sess.add(id); }
+    for (const [id, v] of Object.entries(r.m)) {
+      const row = byModel[id] = byModel[id] || [0, 0, 0, 0, 0, 0];
+      for (let k = 0; k < 6; k++) { totals[k] += v[k] || 0; row[k] += v[k] || 0; }
+      if (!b) continue;
+      if (M.split === "type") for (const ty of TYPES) {
+        if (cacheHidden() && ty.idx === 3) continue;
+        b.seg[ty.name] = (b.seg[ty.name] || 0) + v[ty.idx];
+      } else {
+        const key = slots.map[id] ? slots.map[id].key : "_other";
+        b.seg[key] = (b.seg[key] || 0) + metricValue(v, M);
+      }
+      b.total += metricValue(v, M);
+    }
+  }
+  const missingDays = new Set();
+  for (const p of data.prompts) {
+    const day = Math.floor(p.t / 86400);
+    if (p.t >= from && p.t <= to && day < Math.floor(data.now / 86400) && !data.tokenDays.has(day)) {
+      missingDays.add(day);
+      const b = bk ? bars[bk.indexOf(p.t)] : null;
+      if (b) b.partial = true;
+    }
+  }
+  // Even when noon is outside the window, retained hours on a cut archive day are a floor.
+  for (const d of data.remainders) if (d <= to && d + 86400 > from && (from > d || to < d + 86400 - .001)) {
+    partial = true;
+    for (let i = 0; i < bars.length; i++) {
+      const end = i + 1 < bars.length ? bars[i + 1].t : to + .001;
+      if (bars[i].t < d + 86400 && end > d) bars[i].partial = true;
+    }
+  }
+  return { ...bounds, totals, byModel, bars, sessions, count, missingDays,
+    partial: partial || missingDays.size > 0, estimated, costEstimated };
+}
+function buildTokens(key = tokenWindow, data = tokenData()) {
+  const now = data.now, M = METRICS.find(m => m.k === metric) || METRICS[0];
+  const bounds = tokenBounds(key, now, data), slots = data.slots;
+  const T = aggregateTokens(bounds, data, M, slots);
+  const span = bounds.to - bounds.from;
+  const previous = aggregateTokens({ from: bounds.from - span, to: bounds.from - .001, daily: !!bounds.bk.daily }, data, M, slots);
+  const seriesList = M.split === "type" ? TYPES.filter(t => !cacheHidden() || t.idx !== 3).map(t => ({ key: t.name, name: t.name, slot: t.slot }))
+    : [...new Map(Object.values(slots.map).map(s => [s.key, s])).values()];
+  return { ...T, M, slots, seriesList, now, previous, prevTotal: metricValue(previous.totals, M),
+    hasData: data.recs.length > 0,
+    hasPrev: !bounds.all && data.first < bounds.from,
+    fullPrev: !bounds.all && span > 0 && data.firstCode <= previous.from && !previous.partial && !previous.estimated };
+}
+let tileCache = null;
+function tileTotals(data) {
+  const key = [tokHours, tokDesktop, archive, Math.floor(data.now / 60), cacheHidden()];
+  if (!tileCache || key.some((v, i) => v !== tileCache.key[i])) {
+    tileCache = { key, totals: TOKEN_WINDOWS.map(w => aggregateTokens(tokenBounds(w.k, data.now, data, true), data, METRICS[0], data.slots)) };
+  }
+  return tileCache.totals;
+}
+function totalsStrip(data) {
+  const el = $("totals"); el.textContent = "";
+  const totals = tileTotals(data);
+  for (const [i, w] of TOKEN_WINDOWS.entries()) {
+    const T = totals[i], b = document.createElement("button");
+    b.className = tokenWindow === w.k ? "on" : ""; b.setAttribute("aria-pressed", tokenWindow === w.k);
+    const name = document.createElement("span"); name.textContent = w.text;
+    const value = document.createElement("b"); value.textContent = T.count ? tokenMark(T) + big(tokenCount(T.totals)) + " tokens" : "–";
+    const cost = document.createElement("small"); cost.textContent = T.count ? tokenMark(T, "cost") + money(T.totals[5]) + " API value" : "–";
+    // One muted line under the figure, so every tile breaks the same way.
+    const notes = [cacheHidden() ? "excl. cache reads" : "", T.partial ? "partial" : ""].filter(Boolean).join(" · ");
+    if (T.count && notes) { const note = document.createElement("small"); note.textContent = notes; value.append(note); }
+    b.append(name, value, cost);
+    b.onclick = () => { tokenWindow = w.k; store.set("tokenWindow", w.k); render(); };
+    el.appendChild(b);
+  }
 }
 function quoteTokens(T) {
-  const total = T.bars.reduce((a, b) => a + b.total, 0);
+  const total = metricValue(T.totals, T.M);
   const price = $("price"); price.textContent = "";
-  price.append((T.partial ? "≥" : "") + (T.M.k === "cost" ? money(total) : big(total)));
-  const unit = document.createElement("small"); unit.textContent = T.M.unit; price.append(unit);
+  price.append(T.count ? tokenMark(T, T.M.k) + (T.M.k === "cost" ? money(total) : big(total)) : "–");
+  const unit = document.createElement("small"); unit.textContent = T.M.k === "tokens" ? tokenLabel() : T.M.unit; price.append(unit);
   const chg = $("chg");
   // Claude Code deletes old logs (after ~30 days), so a huge jump usually means missing
   // history rather than real growth; past 20x the comparison isn't shown.
   const ratio = T.prevTotal > 0 ? total / T.prevTotal : 0;
-  if (T.hasPrev && total > 0 && ratio > 0.05 && ratio < 20) {
-    const prev = T.bk.label.replace("past ", "the previous ");
+  if (T.fullPrev && total > 0 && ratio > 0.05 && ratio < 20) {
+    const span = T.to - T.from;
+    const days = Math.ceil(span / 86400);
+    const duration = tokenWindow === "today" ? Math.round(span / 3600) + " h" : days + (days === 1 ? " day" : " days");
+    const prev = FEATURES.totals && tokenWindow ? `the ${duration} before` : "previous equal-length window";
     if (ratio >= 3) chg.textContent = `▲ ${ratio < 10 ? ratio.toFixed(1) : Math.round(ratio)}× ${prev}`;
     else if (ratio <= 1 / 3) chg.textContent = `▼ ${(1 / ratio).toFixed(1)}× less than ${prev}`;
     else chg.textContent = `${ratio >= 1 ? "▲" : "▼"} ${Math.abs(ratio * 100 - 100).toFixed(0)}% vs ${prev}`;
   } else chg.textContent = "";
   chg.className = "chg plain";
-  $("since").textContent = T.bk.label + (T.M.split === "type" ? " · by token type" : " · by model");
+  const datesOnly = T.bk.daily || (tokenWindow !== "today" && T.from % 86400 === 43200);
+  $("since").textContent = T.bk.label + (datesOnly ? ` · ${day(T.from)} – ${day(T.to)}` : ` · ${day(T.from)}, ${clock(T.from)} – ${day(T.to)}, ${clock(T.to)}`) + (T.M.split === "type" ? " · by token type" : " · by model");
   const busiest = T.bars.reduce((a, b) => b.total > a.total ? b : a, T.bars[0]);
   const fmt = (v) => T.M.k === "cost" ? money(v) : big(v);
   setStats([
-    ["Input", big(T.totals[0])], ["Output", big(T.totals[1])], ["Cache write", big(T.totals[2])],
-    ["Cache read", big(T.totals[3])], ["Replies", big(T.totals[4])], ["Sessions", String(T.sessions.size)],
-    ["API value", (T.partial ? "≥" : "") + money(T.totals[5])],
-    ["Busiest", busiest && busiest.total ? `${T.bk.daily ? (T.bk.size > 86400 ? "week of " : "") + day(busiest.t) : timeLabel(busiest.t, 3600) + ", " + day(busiest.t)} · ${fmt(busiest.total)}` : "–"],
+    ["Input", tokenMark(T, "type") + big(T.totals[0])], ["Output", tokenMark(T, "type") + big(T.totals[1])], ["Cache write", tokenMark(T, "type") + big(T.totals[2])],
+    ["Cache read", tokenMark(T, "type") + big(T.totals[3])], ["Replies", tokenMark(T, "replies") + big(T.totals[4])], ["Sessions", String(T.sessions.size)],
+    ["API value", T.count ? tokenMark(T, "cost") + money(T.totals[5]) : "–"],
+    ["Busiest", busiest && busiest.total ? `${T.bk.daily ? (T.bk.size > 86400 ? "week of " : "") + day(busiest.t) : timeLabel(busiest.t, 3600) + ", " + day(busiest.t)} · ${tokenMark(busiest, T.M.k)}${fmt(busiest.total)}${T.M.k === "tokens" && cacheHidden() ? " excl. cache reads" : ""}` : "–"],
+    ...(FEATURES.efficiency ? efficiencyStats(T) : []),
   ]);
 }
 let TK = null, tokHover = -1;
@@ -334,7 +472,7 @@ function drawTokens() {
   const T = TK;
   const any = T.bars.some(b => b.total > 0);
   $("empty").hidden = true;
-  if (!T.hist && !tokHours.length && !tokDesktop.length) { showEmpty("No Claude Code or Cowork logs found", "This view reads Claude Code and Cowork session logs on this Mac. Use either and they'll show up here."); return; }
+  if (!T.hist && !T.count && !T.hasData) { showEmpty("No Claude Code or Cowork logs found", "This view reads Claude Code and Cowork session logs on this Mac. Use either and they'll show up here."); return; }
   if (!any && T.hist) showEmpty("No history yet", INIT.importHistory || INIT.demo
     ? "This view reads Claude Code's logs, its /stats totals and your prompt history on this Mac."
     : "Turn on older history in setup (Option-click the buddy) to bring in Claude Code's /stats totals and prompt history.");
@@ -448,11 +586,15 @@ function tokTip(e) {
     d.append(sw, n, v); tip.appendChild(d);
   };
   for (const s of [...T.seriesList].reverse()) if (b.seg[s.key] > 0) row(css(s.slot), s.name, fmt(b.seg[s.key]));
-  if ((T.seriesList.length > 1 || !T.hist) && (b.total || !T.hist || !b.missing.size)) row(null, "Total", (b.partial ? "≥" : "") + fmt(b.total), "total");
+  if ((T.seriesList.length > 1 || !T.hist) && (b.total || !T.hist || !b.missing.size)) row(null, !T.hist && T.M.k === "tokens" ? "Total " + tokenLabel() : "Total", (T.hist ? (b.partial ? "≥" : "") : tokenMark(b, T.M.k)) + fmt(b.total), "total");
   if (T.hist && T.M.k !== "prompts" && b.prompts) row(null, "Prompts", big(b.prompts));
   const nSess = Math.max(b.sess.size, b.statsSess || 0);
   if (nSess) row(null, "Sessions", String(nSess));
   if (b.partial) { const note = document.createElement("div"); note.className = "note"; note.textContent = "Includes recovered hours"; tip.appendChild(note); }
+  if (!T.hist && (b.estimated || b.costEstimated)) {
+    const note = document.createElement("div"); note.className = "note";
+    note.textContent = "Archive remainder at noon UTC; token-type split estimated"; tip.appendChild(note);
+  }
   if (T.hist) {
     row(null, "Plan", b.plan ? b.plan.plan : "None");
     for (const c of b.paid) row(null, "Paid", billing.cur + c.amount.toFixed(2));
@@ -469,25 +611,50 @@ function tokTip(e) {
   const tx = x + 16 + tip.offsetWidth > wrap.width ? x - 16 - tip.offsetWidth : x + 16;
   tip.style.left = Math.max(4, tx) + "px"; tip.style.top = Math.max(4, Math.min(wrap.height - tip.offsetHeight - 4, yPos - 20)) + "px";
 }
+// Derived stats use raw totals even when cache reads are hidden from token figures.
+function efficiencyStats(T) {
+  const hit = v => v[0] + v[2] + v[3] ? v[3] / (v[0] + v[2] + v[3]) * 100 : null;
+  const rate = v => sum4(v) ? v[5] / sum4(v) * 1e6 : null;
+  const value = (fn, format, precision, suffix) => {
+    const n = fn(T.totals), p = fn(T.previous.totals);
+    if (n == null) return "–";
+    let delta = "";
+    if (T.fullPrev && !T.partial && !T.estimated && !T.costEstimated && !T.previous.costEstimated && p != null) {
+      const diff = n - p, rounded = Math.abs(diff).toFixed(precision);
+      delta = " · " + (+rounded === 0 ? "no change" : (diff < 0 ? "−" : "+") + (suffix ? rounded + suffix : "$" + rounded)) + " vs before";
+    }
+    return (T.partial || T.estimated || T.costEstimated ? "≈" : "") + format(n) + delta;
+  };
+  return [["Cache hit", value(hit, n => pct(n), 1, " pts")],
+    ["Blended rate", value(rate, n => "$" + n.toFixed(2) + " / M tokens", 2, ""), false, "US$ per million tokens, including cache reads"]];
+}
+const tableMetric = T => FEATURES.metricTable ? T.M : METRICS[0];
+function tokenRows(T) {
+  return Object.entries(T.byModel).sort((a, b) => metricValue(b[1], tableMetric(T)) - metricValue(a[1], tableMetric(T))
+    || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
 function tableTokens(T) {
   const box = $("table"); box.textContent = ""; box.hidden = false;
-  const rows = Object.entries(T.byModel).sort((a, b) => (b[1][0] + b[1][1] + b[1][2] + b[1][3]) - (a[1][0] + a[1][1] + a[1][2] + a[1][3]));
+  const rows = tokenRows(T), M = tableMetric(T), all = metricValue(T.totals, M);
+  const headers = ["Model", "Replies", "Input", "Output", "Cache write", ...(!cacheHidden() ? ["Cache read"] : []),
+    tokenLabel(), "Share", "API value"];
+  tableExport = { unit: tokenLabel() + "; US$ at list prices (including cache reads); share in percent",
+    headers: ["Window start", "Window end", ...headers, "Flags"], rows: [] };
   if (!rows.length) { box.hidden = true; return; }
-  const all = rows.reduce((a, [, v]) => a + v[0] + v[1] + v[2] + v[3], 0) || 1;
-  const t = document.createElement("table");
-  const head = t.insertRow();
-  for (const h of ["Model", "Replies", "Input", "Output", "Cache write", "Cache read", "Share", "API value"]) {
-    const th = document.createElement("th"); th.textContent = h; head.appendChild(th);
-  }
+  const t = document.createElement("table"), head = t.insertRow();
+  for (const h of headers) { const th = document.createElement("th"); th.textContent = h; if (h === "Share") th.title = "Share of " + (M.k === "tokens" ? tokenLabel() : M.text); head.appendChild(th); }
   for (const [id, v] of rows) {
     const tr = t.insertRow(), s = T.slots.map[id] || { slot: "--other" };
-    const c0 = tr.insertCell(); const sw = document.createElement("i"); sw.className = "sw"; sw.style.background = css(s.slot);
-    c0.append(sw, modelName(id));
-    for (const val of [big(v[4]), big(v[0]), big(v[1]), big(v[2]), big(v[3])]) tr.insertCell().textContent = val;
-    const share = (v[0] + v[1] + v[2] + v[3]) / all * 100;
-    const c6 = tr.insertCell(); c6.append(share.toFixed(share < 10 ? 1 : 0) + "%");
-    const bar = document.createElement("span"); bar.className = "share"; const fill = document.createElement("i"); fill.style.width = share + "%"; bar.appendChild(fill); c6.appendChild(bar);
-    tr.insertCell().textContent = money(v[5]);
+    const c0 = tr.insertCell(), sw = document.createElement("i"); sw.className = "sw"; sw.style.background = css(s.slot);
+    c0.title = id; c0.append(sw, modelName(id));
+    const numbers = [v[4], v[0], v[1], v[2], ...(!cacheHidden() ? [v[3]] : []), tokenCount(v)];
+    for (const [i, val] of numbers.entries()) tr.insertCell().textContent = tokenMark(T, i === 0 ? "replies" : i === numbers.length - 1 ? "tokens" : "type") + big(val);
+    const share = all ? metricValue(v, M) / all * 100 : null;
+    const c6 = tr.insertCell(); c6.append(share == null ? "–" : share.toFixed(share < 10 ? 1 : 0) + "%");
+    const bar = document.createElement("span"); bar.className = "share";
+    const fill = document.createElement("i"); fill.style.width = (share || 0) + "%"; bar.appendChild(fill); c6.appendChild(bar);
+    tr.insertCell().textContent = tokenMark(T, "cost") + money(v[5]);
+    tableExport.rows.push([isoTime(T.from), isoTime(T.to), modelName(id), ...numbers, share, v[5], tokenFlags(T)]);
   }
   box.appendChild(t);
 }
@@ -549,13 +716,18 @@ const planOn = (t) => billing.charges.find(c => t >= c.from && t < c.to) ||
 const paidText = (v) => billing.cur + (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(2));
 
 // Per UTC day (Claude Code's day), the more complete of its /stats total and the hourly
-// tallies: the archive replaces a day only when the logs that are left hold less. Cowork
+// tallies: retain the hours and add the per-field remainder when logs hold less. Cowork
 // sessions add on top, because Claude Code's totals don't include them.
-// value_records() in bin/claude-tokens uses the same rule for the card's API value; keep them in step.
-function historyRecords() {
-  const logged = new Map();
+// History retains its whole-day allocation for stable monthly numbers.
+function historyRecords(remaindersOnly = true) {
+  const logged = new Map(), byDay = new Map();
   for (const h of tokHours) {
     const d = Math.floor(h.t / 86400) * 86400;
+    if (!byDay.has(d)) byDay.set(d, {});
+    for (const [id, v] of Object.entries(h.m)) {
+      const row = byDay.get(d)[id] = byDay.get(d)[id] || [0, 0, 0, 0, 0, 0];
+      for (let k = 0; k < 6; k++) row[k] += v[k] || 0;
+    }
     logged.set(d, (logged.get(d) || 0) + Object.values(h.m).reduce((a, v) => a + sum4(v), 0));
   }
   const recs = [], replaced = new Set(), activity = [];
@@ -565,21 +737,24 @@ function historyRecords() {
     if (Array.isArray(v && v.a)) activity.push({ t: d + 43200, sessions: +v.a[1] || 0 });
     if (total > 0 && (logged.get(d) || 0) < total * 0.99) {
       replaced.add(d);
-      recs.push({ t: d + 43200, m, s: [], src: v.e === 2 ? "est" : "stats" }); // noon UTC: the same date here
+      const rest = {};
+      for (const [id, values] of Object.entries(m)) rest[id] = values.map((n, k) => k === 4 ? 0 : Math.max(0, n - (((byDay.get(d) || {})[id] || [])[k] || 0)));
+      recs.push({ t: d + 43200, m: remaindersOnly ? rest : m, s: [], src: v.e === 2 ? "est" : "stats" });
     }
   }
-  for (const h of tokHours) if (!replaced.has(Math.floor(h.t / 86400) * 86400)) recs.push({ t: h.t, m: h.m, s: h.s, src: h.r ? "partial" : "logs" });
-  for (const h of tokDesktop) recs.push({ t: h.t, m: h.m, s: h.s, src: "logs", desktop: true });
+  for (const h of tokHours) if (remaindersOnly || !replaced.has(Math.floor(h.t / 86400) * 86400)) recs.push({ t: h.t, m: h.m, s: h.s, src: h.r ? "partial" : "logs" });
+  for (const h of tokDesktop) recs.push({ t: h.t, m: h.m, s: h.s, src: h.r ? "partial" : "logs", desktop: true });
   const prompts = Object.entries(obj(archive.prompts)).map(([k, p]) => ({ t: +k, n: (Array.isArray(p) && p[0]) || 0, s: Array.isArray(p && p[1]) ? p[1] : [] }))
     .filter(p => p.t);
-  return { recs, prompts, activity };
+  return { recs, prompts, activity, remainders: replaced };
 }
 const weaker = (a, b) => a == null ? b : SOURCES.indexOf(b) > SOURCES.indexOf(a) ? b : a;
 
 function buildHistory() {
   const now = Date.now() / 1000;
   const M = HMETRICS.find(m => m.k === hmetric) || HMETRICS[0];
-  const { recs, prompts, activity } = historyRecords();
+  // Keep History's established monthly allocation; Tokens alone resolves retained hours.
+  const { recs, prompts, activity } = historyRecords(false);
   const firstSession = Date.parse(archive.first || "") / 1000;
   const begins = [...recs.map(r => r.t), ...prompts.map(p => p.t), ...billing.charges.map(c => c.from), ...(firstSession ? [firstSession] : [])];
   const from = begins.length ? begins.reduce((min, t) => Math.min(min, t), Infinity) : now;
@@ -684,6 +859,8 @@ function quoteHistory(T) {
 }
 // Month by month: plan, payments, activity, tokens and where the numbers came from.
 function tableHistory(T) {
+  tableExport = { unit: "tokens; US$ at list prices; payments in " + billing.cur,
+    headers: ["Window start", "Window end", "Month", "Plan", "Paid", "Prompts", "Sessions", "Tokens", "Output", "API value", "Data", "Flags"], rows: [] };
   const box = $("table"); box.textContent = ""; box.hidden = false;
   const t = document.createElement("table");
   const head = t.insertRow();
@@ -713,8 +890,12 @@ function tableHistory(T) {
     const tr = t.insertRow();
     tr.insertCell().textContent = start.toLocaleDateString([], { month: "short", year: "numeric" });
     for (const v of [plan, mo.paid ? paidText(mo.paid) : "–", big(mo.prompts), (mo.sessionsEstimated ? "≈" : "") + big(mo.sessions),
-                     tokens ? ap(mo.src) + big(tokens) : "–", tokens ? ap(mo.src) + big(mo.tok[1]) : "–",
+                     tokens ? ap(mo.src) + big(tokens) : "–", tokens ? (floor ? "≥" : mo.src === "logs" ? "" : "≈") + big(mo.tok[1]) : "–",
                      tokens ? (floor ? "≥" : mo.src === "logs" ? "" : "≈") + money(mo.tok[5]) : "–", data]) tr.insertCell().textContent = v;
+    tableExport.rows.push([isoTime(mo.t), isoTime(Math.min(end.getTime() / 1000, T.now)),
+      start.toLocaleDateString([], { month: "short", year: "numeric" }), plan, mo.paid || null, mo.prompts, mo.sessions,
+      tokens || null, tokens ? mo.tok[1] : null, tokens ? mo.tok[5] : null, data,
+      [floor ? "≥ partial" : "", mo.src === "est" || mo.src === "stats" ? "≈ estimated" : "", mo.sessionsEstimated ? "≈ sessions" : ""].filter(Boolean).join("; ")]);
     for (let k = 0; k < 6; k++) all.tok[k] += mo.tok[k];
     all.prompts += mo.prompts; all.paid += mo.paid;
     if (tokens) all.src = weaker(all.src, mo.src);
@@ -723,9 +904,12 @@ function tableHistory(T) {
   const tokens = sum4(all.tok), floor = all.src === "partial" || all.missing > 0;
   const mark = floor ? "≥" : all.src === "est" ? "≈" : "";
   for (const v of ["All time", "", all.paid ? paidText(all.paid) : "–", big(all.prompts), (T.sessionsEstimated ? "≈" : "") + big(T.sessionTotal),
-                   tokens ? mark + big(tokens) : "–", tokens ? mark + big(all.tok[1]) : "–",
+                   tokens ? mark + big(tokens) : "–", tokens ? (floor ? "≥" : all.src === "logs" ? "" : "≈") + big(all.tok[1]) : "–",
                    tokens ? (floor ? "≥" : all.src === "logs" ? "" : "≈") + money(all.tok[5]) : "–",
                    all.missing ? activeDays(all.missing) : ""]) tr.insertCell().textContent = v;
+  tableExport.rows.push([isoTime(T.from), isoTime(T.now), "All time", "", all.paid || null, all.prompts, T.sessionTotal,
+    tokens || null, tokens ? all.tok[1] : null, tokens ? all.tok[5] : null, all.missing ? activeDays(all.missing) : "",
+    [floor ? "≥ partial" : "", all.src === "est" || all.src === "stats" ? "≈ estimated" : "", T.sessionsEstimated ? "≈ sessions" : ""].filter(Boolean).join("; ")]);
   box.appendChild(t);
 }
 
@@ -1027,11 +1211,38 @@ function legend(c, maV) {
 // =====================================================================
 // wiring
 // =====================================================================
+let tableExport = { headers: [], rows: [] };
+const isoTime = t => new Date(t * 1000).toISOString();
+const tokenFlags = T => [T.partial ? "≥ partial" : "", T.estimated || T.costEstimated ? "≈ estimated" : ""].filter(Boolean).join("; ");
+function tsvCell(value) {
+  if (value == null) return "";
+  if (typeof value === "number") return String(value);
+  let text = String(value).replace(/[\t\r\n]/g, " ");
+  if (/^[=+@-]/.test(text) && !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) text = "'" + text;
+  return text;
+}
+function copyTableText() {
+  return [["unit", tableExport.unit], tableExport.headers, ...tableExport.rows].map(row => row.map(tsvCell).join("\t")).join("\n");
+}
+let copyTimer;
+$("copyTable").onclick = () => {
+  if (!FEATURES.copy) return;
+  post({ type: "copy", text: copyTableText() });
+  $("copyTable").textContent = "Copied";
+  clearTimeout(copyTimer); copyTimer = setTimeout(() => { $("copyTable").textContent = "Copy"; }, 2000);
+};
+$("cacheReads").onclick = () => { hideCacheReads = !hideCacheReads; store.set("hideCacheReads", String(hideCacheReads)); render(); };
 function render() {
+  if (!TOKEN_WINDOWS.some(w => w.k === tokenWindow)) tokenWindow = "";
   tabs($("views"), [{ key: "tokens", text: "Tokens" }, { key: "limits", text: "Plan limits" }, { key: "history", text: "History" }], view,
     (k) => { view = k; store.set("view", k); hover = null; tokHover = -1; render(); });
-  tabs($("ranges"), RANGES.map(r => ({ key: r.k, text: r.k })), range, (k) => { range = k; store.set("range", k); render(); });
+  tabs($("ranges"), RANGES.map(r => ({ key: r.k, text: r.k })), view === "tokens" && FEATURES.totals && tokenWindow ? "" : range, (k) => { range = k; tokenWindow = ""; store.set("range", k); store.set("tokenWindow", ""); render(); });
   $("ranges").hidden = view === "history"; // History always shows the whole account
+  $("totals").hidden = view !== "tokens" || !FEATURES.totals;
+  $("cacheControl").hidden = view !== "tokens" || !FEATURES.cacheReads;
+  $("cacheReads").textContent = "Cache reads: " + (hideCacheReads ? "hidden" : "shown");
+  $("cacheReads").setAttribute("aria-pressed", hideCacheReads);
+  $("copyControl").hidden = view === "limits";
   $("tip").hidden = true;
   $("freshness").hidden = true;
   if (view === "history") {
@@ -1047,14 +1258,17 @@ function render() {
       + " · API value at list prices, in US$";
   } else if (view === "tokens") {
     tabs($("sub"), METRICS.map(m => ({ key: m.k, text: m.text })), metric, (k) => { metric = k; store.set("metric", k); render(); });
-    TK = buildTokens();
+    const data = tokenData();
+    TK = buildTokens(tokenWindow, data); if (FEATURES.totals) totalsStrip(data);
     quoteTokens(TK); tableTokens(TK);
     const upd = tokMeta.updated;
     $("foot").textContent = (INIT.demo ? "Demo data" : tokHours.length || tokDesktop.length
       ? `From Claude Code / Cowork logs on this Mac since ${day(firstTokenTime(TK.now))} · updated ${upd ? clock(upd) : "–"}` : "From Claude Code / Cowork logs on this Mac")
       + (upd && staleAt(upd, TK.now) ? ` · token data ${ageText(upd, TK.now)}` : "")
-      + (TK.partial ? " · includes recovered hours" : "");
-    $("footR").textContent = "API value = what these tokens cost at API list prices; plans don't charge per token";
+      + (TK.partial ? " · includes recovered hours, missing active days or an archive day cut by this window (partial)" : "")
+      + (TK.estimated || TK.costEstimated ? " · archive remainder at noon UTC; token-type split estimated" : "");
+    $("footR").textContent = "API value at US$ list prices; plans don't charge per token · blended rate includes cache reads"
+      + (cacheHidden() ? " · token figures excl. cache reads; API value still includes them" : "");
   } else {
     const states = seriesStates(), list = seriesNames(states);
     if (!list.includes(series) || (!seriesPicked && states.get(series)?.ended)) series = list.find(l => !states.get(l).ended) || list[0];
@@ -1069,6 +1283,7 @@ function render() {
         ? ` · ended ${day(states.get(series).last)}` : ` · one every ${checkCadence()} minutes while your Mac is awake`) : "No samples yet";
     $("footR").textContent = "Green candle = usage went up · data stays on this Mac";
   }
+  $("copyControl").hidden = !FEATURES.copy || view === "limits" || $("table").hidden;
   // Tables and wrapped footers change the available height. Measure only after layout is final.
   if (view === "limits") draw(); else drawTokens();
 }
