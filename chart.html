@@ -16,7 +16,7 @@
     user-select: none; -webkit-user-select: none;
   }
   main { display: flex; flex-direction: column; height: 100vh; overflow: auto; padding-top: 32px; } /* room for the window's title bar */
-  .top { display: flex; align-items: center; gap: 8px; padding: 16px 16px 8px; flex-wrap: wrap; }
+  .top { display: flex; align-items: center; gap: 8px; padding: 0 16px 8px; flex-wrap: wrap; }
   .ticker { font-weight: 700; letter-spacing: .08em; font-size: var(--text-small); background: var(--accent-soft); color: var(--accent-hi); padding: 6px 8px; border-radius: var(--radius-control); }
   .tabs { display: flex; flex-wrap: wrap; max-width: 100%; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
   .tabs button { font: inherit; font-weight: 600; font-size: 12px; color: var(--muted); background: none; border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer; }
@@ -31,6 +31,7 @@
   .price small { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 6px; letter-spacing: 0; }
   .chg { font-size: 15px; font-weight: 650; }
   .chg.up { color: var(--up); } .chg.down { color: var(--down); } .chg.flat, .chg.plain { color: var(--muted); }
+  .freshness { font-size: 12px; color: var(--muted); background: var(--panel); border-radius: 4px; padding: 2px 6px; }
   .since { color: var(--muted); font-size: 12px; }
   .stats { display: flex; gap: 12px 24px; padding: 12px 16px 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
   .stat span { display: block; color: var(--muted); font-size: var(--text-small); text-transform: uppercase; letter-spacing: .06em; }
@@ -39,6 +40,8 @@
   .wrap { position: relative; flex: 1; min-height: 200px; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
   .legend { position: absolute; left: 16px; top: 8px; right: 80px; font-size: 12px; color: var(--muted); pointer-events: none; white-space: nowrap; overflow: hidden; }
+  .legend.wrapping { white-space: normal; overflow: visible; line-height: 18px; }
+  .legend.wrapping .key { white-space: nowrap; }
   .legend b { font-weight: 600; margin-right: 10px; color: var(--ink); }
   .legend b.up { color: var(--up); } .legend b.down { color: var(--down); }
   .legend .ma { color: var(--ma); }
@@ -88,6 +91,7 @@
     <span class="price" id="price">–</span>
     <span class="chg" id="chg"></span>
     <span class="since" id="since"></span>
+    <span class="freshness" id="freshness" hidden></span>
   </div>
   <div class="stats" id="stats"></div>
   <div class="wrap" id="wrap">
@@ -122,6 +126,7 @@ points.sort((a, b) => a.t - b.t);
 let view = store.get("view", "tokens");
 let range = store.get("range", "1D");
 let series = store.get("series", "Current session");
+let seriesPicked = false; // an ended series is inspectable, but never restored as the default
 let metric = store.get("metric", "tokens");
 let hmetric = store.get("hmetric", "tokens");
 const RANGES = [
@@ -183,7 +188,7 @@ function big(n) {
   while (Math.abs(v) >= 999.5 && u < units.length - 1) { v /= 1e3; u++; } // so 999,999 reads 1.0M, not 1000K
   return v.toFixed(Math.abs(v) >= 9.95 ? 0 : 1) + units[u];
 }
-const money = (v) => "$" + (v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2));
+const money = (v) => v > 0 && v < .01 ? "<$0.01" : "$" + (v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2));
 function timeLabel(t, bucket) {
   const d = new Date(t * 1000);
   if (bucket >= 43200) return day(t);
@@ -192,11 +197,19 @@ function timeLabel(t, bucket) {
 }
 function untilText(t, now) {
   const s = t - now;
-  if (s <= 0) return "now";
+  if (s <= 0) return "reset passed";
   if (s < 3600) return Math.ceil(s / 60) + " min";
   if (s < 86400) return Math.floor(s / 3600) + " hr " + Math.floor(s % 3600 / 60) + " min";
   return dayClock(t);
 }
+
+function ageText(t, now = Date.now() / 1000) {
+  const minutes = Math.max(0, Math.floor((now - t) / 60));
+  return minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes / 60)} hr ago` : `${Math.floor(minutes / 1440)} days ago`;
+}
+const checkCadence = () => Number.isFinite(INIT.cadence) && INIT.cadence > 0 ? INIT.cadence / 60 : 5;
+const gapAfter = () => Math.max(30 * 60, 2.5 * checkCadence() * 60);
+const staleAt = (t, now) => !Number.isFinite(t) || now - t > Math.max(15 * 60, 3 * checkCadence() * 60);
 
 // =====================================================================
 // Tokens view: Claude Code's own logs, tallied per hour by bin/claude-tokens
@@ -265,7 +278,7 @@ function buildTokens() {
   const bk = tokBuckets(now), slots = modelSlots();
   const seriesList = M.split === "type" ? TYPES.map(t => ({ key: t.name, name: t.name, slot: t.slot }))
     : [...new Map(Object.values(slots.map).map(s => [s.key, s])).values()];
-  const bars = bk.starts.map(t => ({ t, seg: {}, total: 0, sess: new Set() }));
+  const bars = bk.starts.map(t => ({ t, seg: {}, total: 0, sess: new Set(), partial: false }));
   const byModel = {}, totals = [0, 0, 0, 0, 0, 0], sessions = new Set();
   let prevTotal = 0, firstStart = bk.starts[0], span = (bk.starts[bk.starts.length - 1] + bk.size) - firstStart;
   for (const h of allHours()) {
@@ -276,6 +289,7 @@ function buildTokens() {
     const i = bk.indexOf(h.t);
     if (i < 0) continue;
     const b = bars[i];
+    b.partial = b.partial || !!h.r;
     for (const [id, v] of Object.entries(h.m)) {
       if (M.split === "type") for (const ty of TYPES) b.seg[ty.name] = (b.seg[ty.name] || 0) + v[ty.idx];
       else { const key = slots.map[id] ? slots.map[id].key : "_other"; b.seg[key] = (b.seg[key] || 0) + v[M.idx]; }
@@ -286,12 +300,12 @@ function buildTokens() {
     }
     for (const s of h.s) { b.sess.add(s); sessions.add(s); }
   }
-  return { M, bk, bars, seriesList, byModel, totals, sessions, prevTotal, slots, now, hasPrev: range !== "ALL" && firstTokenTime(firstStart) < firstStart };
+  return { M, bk, bars, seriesList, byModel, totals, sessions, partial: bars.some(b => b.partial), prevTotal, slots, now, hasPrev: range !== "ALL" && firstTokenTime(firstStart) < firstStart };
 }
 function quoteTokens(T) {
   const total = T.bars.reduce((a, b) => a + b.total, 0);
   const price = $("price"); price.textContent = "";
-  price.append(T.M.k === "cost" ? money(total) : big(total));
+  price.append((T.partial ? "≥" : "") + (T.M.k === "cost" ? money(total) : big(total)));
   const unit = document.createElement("small"); unit.textContent = T.M.unit; price.append(unit);
   const chg = $("chg");
   // Claude Code deletes old logs (after ~30 days), so a huge jump usually means missing
@@ -310,8 +324,8 @@ function quoteTokens(T) {
   setStats([
     ["Input", big(T.totals[0])], ["Output", big(T.totals[1])], ["Cache write", big(T.totals[2])],
     ["Cache read", big(T.totals[3])], ["Replies", big(T.totals[4])], ["Sessions", String(T.sessions.size)],
-    ["API value", money(T.totals[5])],
-    ["Busiest", busiest && busiest.total ? `${T.bk.daily ? day(busiest.t) : timeLabel(busiest.t, 3600) + ", " + day(busiest.t)} · ${fmt(busiest.total)}` : "–"],
+    ["API value", (T.partial ? "≥" : "") + money(T.totals[5])],
+    ["Busiest", busiest && busiest.total ? `${T.bk.daily ? (T.bk.size > 86400 ? "week of " : "") + day(busiest.t) : timeLabel(busiest.t, 3600) + ", " + day(busiest.t)} · ${fmt(busiest.total)}` : "–"],
   ]);
 }
 let TK = null, tokHover = -1;
@@ -320,16 +334,33 @@ function drawTokens() {
   const T = TK;
   const any = T.bars.some(b => b.total > 0);
   $("empty").hidden = true;
-  if (!T.hist && !tokHours.length) { showEmpty("No Claude Code logs found", "This view reads the session logs Claude Code keeps in ~/.claude/projects. Use Claude Code and they'll show up here."); return; }
+  if (!T.hist && !tokHours.length && !tokDesktop.length) { showEmpty("No Claude Code or Cowork logs found", "This view reads Claude Code and Cowork session logs on this Mac. Use either and they'll show up here."); return; }
   if (!any && T.hist) showEmpty("No history yet", INIT.importHistory || INIT.demo
     ? "This view reads Claude Code's logs, its /stats totals and your prompt history on this Mac."
     : "Turn on older history in setup (Option-click the buddy) to bring in Claude Code's /stats totals and prompt history.");
-  else if (!any) { showEmpty("Nothing in this range", "No Claude Code replies in the " + T.bk.label + ". Try a longer range."); }
+  else if (!any) { showEmpty("Nothing in this range", "No Claude Code or Cowork replies in the " + T.bk.label + ". Try a longer range."); }
   const col = (slot) => css(slot);
   const C = { grid: css("--grid"), muted: css("--muted"), bg: css("--bg"), ink: css("--ink") };
-  const left = 12, axisW = 58, timeH = T.hist ? 36 : 24, top = 34; // History draws the plan strip under the bars
+  const strip = T.hist && T.bars.some(b => b.plan);
+  // legend (always, two or more series)
+  const lg = $("legend"); lg.textContent = ""; lg.className = "legend wrapping";
+  const key = (color, name, extra) => {
+    const k = document.createElement("span"); k.className = "key";
+    const sw = document.createElement("i"); sw.className = "sw"; sw.style.background = color; Object.assign(sw.style, extra || {});
+    k.append(sw, name); lg.appendChild(k);
+  };
+  for (const s of T.seriesList) if (T.bars.some(b => b.seg[s.key] > 0)) key(col(s.slot), s.name);
+  const fadedSrc = new Set(T.bars.filter(b => b.total && faded(T, b)).map(b => b.src));
+  if (fadedSrc.size) key(C.muted, fadedSrc.size === 1 && fadedSrc.has("partial") ? "Partial" : fadedSrc.has("partial") ? "Estimated or partial" : "Estimated", { opacity: .4 });
+  if (T.hist && T.M.k !== "prompts" && T.bars.some(b => !b.total && b.missing.size)) key("transparent", "No token data", { outline: `1px dashed ${C.muted}`, outlineOffset: "-1px" });
+  if (strip) {
+    key(css("--accent"), "Plan", { height: "5px", borderRadius: "1px" });
+    if (billing.charges.length) key(C.ink, "Payment", { borderRadius: "50%" });
+  }
+  // Reserve the measured legend height, including wrapped rows, before drawing bars.
+  const left = 12, axisW = 58, timeH = T.hist ? 36 : 24, top = Math.max(34, lg.offsetHeight + 16);
   const plotW = W - left - axisW, plotH = H - top - timeH - 6;
-  const max = Math.max(1e-9, ...T.bars.map(b => b.total));
+  const max = T.bars.reduce((max, b) => Math.max(max, b.total), 1e-9);
   const step = niceStep(max, 4), yMax = Math.ceil(max / step) * step || 1;
   const y = (v) => top + plotH - v / yMax * plotH;
   const n = T.bars.length, slot = plotW / n, bw = Math.max(1, Math.min(28, slot - 2)); // 2px gap between bars
@@ -380,8 +411,7 @@ function drawTokens() {
     });
     ctx.setLineDash([]);
   }
-  // History: a strip under the bars where a paid plan covered the day, a dot on each payment
-  const strip = T.hist && billing.charges.length;
+  // History: receipt coverage or the labelled live-plan fallback, with a dot on each payment
   if (strip) {
     const sy = top + plotH + 8;
     ctx.fillStyle = C.grid; ctx.fillRect(left, sy, plotW, 6);
@@ -393,21 +423,6 @@ function drawTokens() {
       ctx.fillStyle = C.ink; ctx.fill(); ctx.strokeStyle = C.bg; ctx.lineWidth = 1.5; ctx.stroke();
     });
   }
-  // legend (always, two or more series)
-  const lg = $("legend"); lg.textContent = "";
-  const key = (color, name, extra) => {
-    const k = document.createElement("span"); k.className = "key";
-    const sw = document.createElement("i"); sw.className = "sw"; sw.style.background = color; Object.assign(sw.style, extra || {});
-    k.append(sw, name); lg.appendChild(k);
-  };
-  for (const s of T.seriesList) if (T.bars.some(b => b.seg[s.key] > 0)) key(col(s.slot), s.name);
-  const fadedSrc = new Set(T.bars.filter(b => b.total && faded(T, b)).map(b => b.src));
-  if (fadedSrc.size) key(C.muted, fadedSrc.size === 1 && fadedSrc.has("partial") ? "Partial" : fadedSrc.has("partial") ? "Estimated or partial" : "Estimated", { opacity: .4 });
-  if (T.hist && T.M.k !== "prompts" && T.bars.some(b => !b.total && b.missing.size)) key("transparent", "No token data", { outline: `1px dashed ${C.muted}`, outlineOffset: "-1px" });
-  if (strip) {
-    key(css("--accent"), [...new Set(billing.charges.map(c => c.plan))].join(", ") + " plan", { height: "5px", borderRadius: "1px" });
-    key(C.ink, "Payment", { borderRadius: "50%" });
-  }
   TK.geo = { left, slot, plotW, top, plotH, y };
 }
 function tokTip(e) {
@@ -416,7 +431,7 @@ function tokTip(e) {
   const r = cv.getBoundingClientRect(), x = e.clientX - r.left, yPos = e.clientY - r.top;
   const i = Math.floor((x - T.geo.left) / T.geo.slot);
   const b = T.bars[i];
-  const show = b && (b.total || (T.hist && (b.prompts || b.paid.length || b.events.length)));
+  const show = b && (b.total || (T.hist && (b.prompts || b.plan || b.paid.length || b.events.length)));
   if (!show || x > T.geo.left + T.geo.plotW) { tip.hidden = true; if (tokHover !== -1) { tokHover = -1; drawTokens(); } return; }
   if (tokHover !== i) { tokHover = i; drawTokens(); }
   const fmt = (v) => T.M.k === "cost" ? money(v) : big(v);
@@ -433,12 +448,13 @@ function tokTip(e) {
     d.append(sw, n, v); tip.appendChild(d);
   };
   for (const s of [...T.seriesList].reverse()) if (b.seg[s.key] > 0) row(css(s.slot), s.name, fmt(b.seg[s.key]));
-  if ((T.seriesList.length > 1 || !T.hist) && (b.total || !T.hist || !b.missing.size)) row(null, "Total", fmt(b.total), "total");
+  if ((T.seriesList.length > 1 || !T.hist) && (b.total || !T.hist || !b.missing.size)) row(null, "Total", (b.partial ? "≥" : "") + fmt(b.total), "total");
   if (T.hist && T.M.k !== "prompts" && b.prompts) row(null, "Prompts", big(b.prompts));
   const nSess = Math.max(b.sess.size, b.statsSess || 0);
   if (nSess) row(null, "Sessions", String(nSess));
+  if (b.partial) { const note = document.createElement("div"); note.className = "note"; note.textContent = "Includes recovered hours"; tip.appendChild(note); }
   if (T.hist) {
-    if (billing.charges.length) row(null, "Plan", b.plan ? b.plan.plan : "None");
+    row(null, "Plan", b.plan ? b.plan.plan : "None");
     for (const c of b.paid) row(null, "Paid", billing.cur + c.amount.toFixed(2));
     const notes = [...b.events.map(e => e.text)];
     if (b.total && T.M.k !== "prompts" && b.src) notes.push(SOURCE_TEXT[b.src](T.M.k));
@@ -526,7 +542,10 @@ function normBilling(b) {
     .map(e => ({ t: localDay(e.date), text: String(e.text || "") }));
   return { cur: typeof b.currency === "string" ? b.currency : "$", charges, events };
 }
-const planOn = (t) => billing.charges.find(c => t >= c.from && t < c.to + 86400); // the last day counts
+// Receipt ends are exclusive. Retain first-match precedence for overlapping old receipts.
+const planOn = (t) => billing.charges.find(c => t >= c.from && t < c.to) ||
+  (current.plan && (!billing.charges.length || t >= billing.charges.reduce((end, c) => Math.max(end, c.to), -Infinity))
+    ? { plan: String(current.plan).replace(/^./, c => c.toUpperCase()) + " · from Claude", inferred: true } : null);
 const paidText = (v) => billing.cur + (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(2));
 
 // Per UTC day (Claude Code's day), the more complete of its /stats total and the hourly
@@ -563,14 +582,14 @@ function buildHistory() {
   const { recs, prompts, activity } = historyRecords();
   const firstSession = Date.parse(archive.first || "") / 1000;
   const begins = [...recs.map(r => r.t), ...prompts.map(p => p.t), ...billing.charges.map(c => c.from), ...(firstSession ? [firstSession] : [])];
-  const from = begins.length ? Math.min(...begins) : now;
+  const from = begins.length ? begins.reduce((min, t) => Math.min(min, t), Infinity) : now;
   const bk = tokBuckets(now, from), slots = modelSlots(recs);
   const seriesList = M.split === "none" ? [{ key: "prompts", name: "Prompts", slot: "--s1" }]
     : [...new Map(Object.values(slots.map).map(s => [s.key, s])).values()];
   const bars = bk.starts.map(t => ({ t, seg: {}, total: 0, sess: new Set(), statsSess: 0, src: null, prompts: 0, paid: [], events: [], missing: new Set() }));
   const byModel = {}, totals = [0, 0, 0, 0, 0, 0];
-  // and by calendar month, for the table. Sessions: the ids seen in prompts and logs, or
-  // Claude Code's own daily count where that's higher (it also sees sessions with no typing).
+  // Also group by calendar month for the table. Prefer known session ids; use daily
+  // stats only in months without ids, where distinct sessions cannot be recovered.
   const months = new Map();
   const month = (t) => {
     const d = new Date(t * 1000), k = d.getFullYear() * 12 + d.getMonth();
@@ -625,9 +644,18 @@ function buildHistory() {
   for (const b of bars) b.plan = planOn(b.t + 43200);
   // every month from the first to this one, even the empty ones
   for (let d = new Date(from * 1000); d.getTime() / 1000 <= now; d.setMonth(d.getMonth() + 1, 1)) month(d.getTime() / 1000);
-  for (const mo of months.values()) mo.sessions = Math.max(mo.sess.size, mo.statsSess);
-  const sessionTotal = [...months.values()].reduce((a, mo) => a + mo.sessions, 0);
-  return { M, bk, bars, seriesList, byModel, totals, sessionTotal, promptTotal, slots, now, from, hist: true, missingDays,
+  // Archive token replacements must not discard known session identities.
+  for (const h of allHours()) for (const id of h.s) month(h.t).sess.add(id);
+  const sessions = new Set();
+  let statsSessions = 0;
+  for (const mo of months.values()) {
+    for (const id of mo.sess) sessions.add(id);
+    mo.sessionsEstimated = !mo.sess.size && mo.statsSess > 0;
+    mo.sessions = mo.sess.size || mo.statsSess;
+    if (mo.sessionsEstimated) statsSessions += mo.statsSess;
+  }
+  const sessionTotal = sessions.size + statsSessions, sessionsEstimated = statsSessions > 0;
+  return { M, bk, bars, seriesList, byModel, totals, sessionTotal, sessionsEstimated, promptTotal, slots, now, from, hist: true, missingDays,
            months: [...months.values()].sort((a, b) => b.k - a.k) };
 }
 function quoteHistory(T) {
@@ -639,19 +667,19 @@ function quoteHistory(T) {
   const paid = billing.charges.reduce((a, c) => a + c.amount, 0);
   const chg = $("chg"); chg.className = "chg plain";
   chg.textContent = paid ? `${paidText(paid)} paid in ${billing.charges.length} payment${billing.charges.length === 1 ? "" : "s"}` : "";
-  $("since").textContent = `since ${fullDay(T.from)}` + (T.M.split === "model" ? " · by model" : " · per day");
+  $("since").textContent = `since ${fullDay(T.from)}` + (T.M.split === "model" ? " · by model" : T.bk.size > 86400 ? " · per week" : " · per day");
   const live = planOn(T.now);
-  const plan = live ? `${live.plan} · renews ${day(live.to)}` : current.plan ? String(current.plan).replace(/^./, (c) => c.toUpperCase()) : "–";
+  const plan = live ? live.plan + (live.inferred ? "" : ` · renews ${day(live.to)}`) : current.plan ? String(current.plan).replace(/^./, (c) => c.toUpperCase()) : "–";
   const busiest = T.bars.reduce((a, b) => b.total > a.total ? b : a, T.bars[0]);
   const fmt = (v) => T.M.k === "cost" ? money(v) : big(v);
   const anyEst = T.bars.some(b => b.src === "est" || b.src === "stats");
   const floor = T.missingDays.size > 0 || T.bars.some(b => b.src === "partial");
   setStats([
     ["Since", fullDay(T.from)], ["Plan", plan], ["Paid", paid ? paidText(paid) : "–"],
-    ["Prompts", big(T.promptTotal)], ["Sessions", big(T.sessionTotal)],
+    ["Prompts", big(T.promptTotal)], ["Sessions", (T.sessionsEstimated ? "≈" : "") + big(T.sessionTotal)],
     ["Tokens", (floor ? "≥" : T.bars.some(b => b.src === "est") ? "≈" : "") + big(sum4(T.totals))],
     ["API value", (floor ? "≥" : anyEst ? "≈" : "") + money(T.totals[5])],
-    ["Busiest", busiest && busiest.total ? `${fullDay(busiest.t)} · ${faded(T, busiest) ? "≈" : ""}${fmt(busiest.total)}` : "–"],
+    ["Busiest", busiest && busiest.total ? `${T.bk.size > 86400 ? "week of " : ""}${fullDay(busiest.t)} · ${faded(T, busiest) ? "≈" : ""}${fmt(busiest.total)}` : "–"],
   ]);
 }
 // Month by month: plan, payments, activity, tokens and where the numbers came from.
@@ -663,7 +691,7 @@ function tableHistory(T) {
     const th = document.createElement("th"); th.textContent = h; head.appendChild(th);
   }
   const SRC_WORD = { logs: "Logs", stats: "Daily stats", est: "Estimated", partial: "Partial" };
-  const all = { tok: [0, 0, 0, 0, 0, 0], prompts: 0, sessions: 0, paid: 0, src: null, missing: 0 };
+  const all = { tok: [0, 0, 0, 0, 0, 0], prompts: 0, paid: 0, src: null, missing: 0 };
   const activeDays = (n) => `${n} active day${n === 1 ? "" : "s"} missing`;
   for (const mo of T.months) {
     const start = new Date(mo.t * 1000), end = new Date(start); end.setMonth(end.getMonth() + 1);
@@ -679,22 +707,22 @@ function tableHistory(T) {
     let data = tokens ? SRC_WORD[mo.src] : mo.prompts ? "No token data" : "None";
     if (tokens && missing) data += " · " + activeDays(missing);
     all.missing += missing;
-    const plan = !billing.charges.length ? "–" : !planDays ? "None" : [...plans].join(", ") + (planDays < days ? ` · ${planDays} of ${days} days` : "");
+    const plan = !billing.charges.length && !current.plan ? "–" : !planDays ? "None" : [...plans].join(", ") + (planDays < days ? ` · ${planDays} of ${days} days` : "");
     const floor = mo.src === "partial" || missing > 0;
     const ap = (src) => floor ? "≥" : src === "est" ? "≈" : "";
     const tr = t.insertRow();
     tr.insertCell().textContent = start.toLocaleDateString([], { month: "short", year: "numeric" });
-    for (const v of [plan, mo.paid ? paidText(mo.paid) : "–", big(mo.prompts), big(mo.sessions),
+    for (const v of [plan, mo.paid ? paidText(mo.paid) : "–", big(mo.prompts), (mo.sessionsEstimated ? "≈" : "") + big(mo.sessions),
                      tokens ? ap(mo.src) + big(tokens) : "–", tokens ? ap(mo.src) + big(mo.tok[1]) : "–",
                      tokens ? (floor ? "≥" : mo.src === "logs" ? "" : "≈") + money(mo.tok[5]) : "–", data]) tr.insertCell().textContent = v;
     for (let k = 0; k < 6; k++) all.tok[k] += mo.tok[k];
-    all.prompts += mo.prompts; all.paid += mo.paid; all.sessions += mo.sessions;
+    all.prompts += mo.prompts; all.paid += mo.paid;
     if (tokens) all.src = weaker(all.src, mo.src);
   }
   const tr = t.insertRow(); tr.className = "sum";
   const tokens = sum4(all.tok), floor = all.src === "partial" || all.missing > 0;
   const mark = floor ? "≥" : all.src === "est" ? "≈" : "";
-  for (const v of ["All time", "", all.paid ? paidText(all.paid) : "–", big(all.prompts), big(all.sessions),
+  for (const v of ["All time", "", all.paid ? paidText(all.paid) : "–", big(all.prompts), (T.sessionsEstimated ? "≈" : "") + big(T.sessionTotal),
                    tokens ? mark + big(tokens) : "–", tokens ? mark + big(all.tok[1]) : "–",
                    tokens ? (floor ? "≥" : all.src === "logs" ? "" : "≈") + money(all.tok[5]) : "–",
                    all.missing ? activeDays(all.missing) : ""]) tr.insertCell().textContent = v;
@@ -707,14 +735,51 @@ function tableHistory(T) {
 const ORDER = ["Current session", "Week · all models"];
 const SHORT = { "Current session": "Session", "Week · all models": "Week" };
 const short = (label) => SHORT[label] || label;
-function seriesNames() {
-  const set = new Set();
-  for (const l of current.limits || []) set.add(l.label);
-  for (const p of points) for (const k of Object.keys(p.v)) set.add(k);
-  return [...set].sort((a, b) => {
+function seriesStates() {
+  const states = new Map();
+  let newest = 0;
+  for (const p of points) for (const [name, v] of Object.entries(p.v)) {
+    if (v == null) continue;
+    newest = Math.max(newest, p.t);
+    states.set(name, { last: Math.max(states.get(name)?.last || 0, p.t) });
+  }
+  const live = new Set((current.limits || []).map(l => l.label));
+  for (const name of live) if (!states.has(name)) states.set(name, { last: 0 });
+  for (const [name, state] of states) state.ended = !live.has(name) && newest - state.last > 6 * 3600;
+  return states;
+}
+function seriesNames(states = seriesStates()) {
+  return [...states.keys()].sort((a, b) => {
     const ia = ORDER.indexOf(a), ib = ORDER.indexOf(b);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    return Number(states.get(a).ended) - Number(states.get(b).ended) ||
+      (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
   });
+}
+// A reset time can wobble slightly between checks; a missing identity proves no window.
+function sameWindow(a, b) {
+  return Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0 && Math.abs(a - b) <= 60;
+}
+function ratePair(a, b) {
+  return a && b.t > a.t && b.t - a.t <= gapAfter() && sameWindow(a.r[series], b.r[series]) &&
+    a.r[series] > b.t && b.r[series] > b.t && b.v[series] >= a.v[series];
+}
+function recentRate(now) {
+  const weekly = /^Week\b/i.test(series), lookback = weekly ? 86400 : 3600;
+  const samples = points.filter(p => p.v[series] != null && p.t <= now);
+  const last = samples[samples.length - 1], live = currentLimit();
+  if (!last || staleAt(last.t, now) || last.r[series] <= now ||
+      (live && !sameWindow(last.r[series], live.resets_at))) return null;
+  let baseline = null;
+  // Server percentages include usage across gaps; divide by the full endpoint span.
+  for (let i = samples.length - 2; i >= 0; i--) {
+    const p = samples[i];
+    if (p.t >= last.t || !sameWindow(p.r[series], last.r[series])) continue;
+    baseline = p;
+    if (p.t <= last.t - lookback) break;
+  }
+  const seconds = baseline ? last.t - baseline.t : 0;
+  return seconds >= (weekly ? 2 * 3600 : 30 * 60)
+    ? { perHour: Math.max(0, last.v[series] - baseline.v[series]) / seconds * 3600, seconds } : null;
 }
 function pickBucket(span) {
   for (const b of [1800, 3600, 7200, 14400, 43200, 86400, 172800, 604800]) if (span / b <= 90) return b;
@@ -728,85 +793,107 @@ function build() {
   if (!span) { span = Math.max(86400, now - (first ? first.t : now)); bucket = pickBucket(span); }
   const start = Math.floor((now - span) / bucket) * bucket;
   const n = Math.max(1, Math.ceil((now - start) / bucket));
-  const candles = Array.from({ length: n }, (_, i) => ({ t: start + i * bucket, o: null, h: null, l: null, c: null, burn: 0, n: 0 }));
+  const candles = Array.from({ length: n }, (_, i) => ({ t: start + i * bucket, o: null, h: null, l: null, c: null, burn: 0, n: 0, parts: [] }));
   let prev = null;
-  const resets = new Set();
+  const resets = new Set(), gaps = [];
   for (const p of points) {
     const v = p.v[series];
-    if (v == null) continue;
+    if (v == null || p.t > now) continue;
     const r = p.r[series];
     if (r && r >= start && r <= now) resets.add(r);
-    if (p.t < start) { prev = v; continue; }
+    const gap = prev && p.t - prev.t > gapAfter();
+    if (gap && p.t >= start) gaps.push({ from: prev.t, to: p.t });
+    if (p.t < start) { prev = p; continue; }
     const c = candles[Math.min(n - 1, Math.floor((p.t - start) / bucket))];
-    if (c.n === 0) { c.o = prev ?? v; c.h = Math.max(c.o, v); c.l = Math.min(c.o, v); }
-    c.h = Math.max(c.h, v); c.l = Math.min(c.l, v); c.c = v; c.n++;
-    if (prev != null && v > prev) c.burn += v - prev;
-    prev = v;
+    // Keep separate candle fragments even when a long-range bucket contains a gap.
+    if (!c.n || gap) c.parts.push({ from: prev && !gap ? Math.max(c.t, prev.t) : p.t, to: p.t,
+      o: prev && !gap ? prev.v[series] : v, h: v, l: v, c: v });
+    const part = c.parts[c.parts.length - 1];
+    part.to = p.t; part.h = Math.max(part.h, part.o, v); part.l = Math.min(part.l, part.o, v); part.c = v;
+    if (!c.n) { c.o = part.o; c.h = part.h; c.l = part.l; }
+    c.h = Math.max(c.h, part.h); c.l = Math.min(c.l, part.l); c.c = v; c.n++;
+    if (gap) c.broken = true;
+    if (ratePair(prev, p)) c.burn += v - prev.v[series];
+    prev = p;
   }
-  return { candles, start, bucket, n, now, span, resets: [...resets].sort((a, b) => a - b), label: R.label };
+  if (prev && now - prev.t > gapAfter() && !seriesStates().get(series)?.ended) gaps.push({ from: prev.t, to: now });
+  // Reset jitter describes one event, not dozens of nearly coincident ticks.
+  const uniqueResets = [...resets].sort((a, b) => a - b).filter((r, i, all) => !i || r - all[i - 1] > 60);
+  return { candles, start, bucket, n, now, span, gaps, resets: uniqueResets,
+    label: R.k === "ALL" ? (points.length ? `since ${day(points[0].t)}` : "loaded history") : R.label };
 }
 function movingAverage(candles, len) {
   const out = [], win = [];
   for (const c of candles) {
-    if (c.c == null) { out.push(null); continue; }
+    if (c.broken || c.c == null) win.length = 0;
+    if (c.c == null || c.parts.length > 1) { out.push(null); continue; }
     win.push(c.c); if (win.length > len) win.shift();
     out.push(win.length >= Math.min(len, 3) ? win.reduce((a, b) => a + b, 0) / win.length : null);
   }
   return out;
 }
+// Keep every tick, but reserve room for labels; dense views get one summary instead.
+function resetLayout(resets, xAt, left, right, width) {
+  const ticks = resets.map(xAt).filter(x => x >= left && x <= right);
+  if (ticks.length * (width + 8) > right - left) return { ticks, labels: [], summary: `${ticks.length} resets` };
+  const labels = [];
+  let edge = left;
+  for (const x of ticks) if (x + 3 >= edge && x + 3 + width <= right) { labels.push(x + 3); edge = x + 3 + width + 8; }
+  return { ticks, labels, summary: "" };
+}
 function currentLimit() { return (current.limits || []).find(l => l.label === series); }
 function quote(b) {
-  const withData = b.candles.filter(c => c.n);
-  const live = currentLimit();
+  const withData = b.candles.filter(c => c.n), state = seriesStates().get(series);
+  const ended = state && state.ended, live = currentLimit();
+  const stale = staleAt(current.fetched_at, b.now);
   const last = live ? live.pct : withData.length ? withData[withData.length - 1].c : null;
   const open = withData.length ? withData[0].o : null;
-  $("price").textContent = pct(last);
+  $("price").textContent = ended ? `ended ${day(state.last)}` : pct(last);
+  const badge = $("freshness"); badge.hidden = ended || !stale;
+  badge.textContent = current.fetched_at ? `last checked ${day(current.fetched_at)}, ${clock(current.fetched_at)}` : "last checked unknown";
   const chg = $("chg");
-  if (last != null && open != null) {
+  if (!ended && last != null && open != null) {
     const d = last - open;
-    const rel = open >= 1 ? ` (${d >= 0 ? "+" : "−"}${Math.abs(d / open * 100).toFixed(0)}%)` : ""; // from ~0 it's meaningless
+    const rel = open >= 1 ? ` (${d >= 0 ? "+" : "−"}${Math.abs(d / open * 100).toFixed(0)}%)` : "";
     chg.textContent = `${d > 0 ? "▲" : d < 0 ? "▼" : "■"} ${pts(d)} pts${rel}`;
     chg.className = "chg " + (d > 0 ? "up" : d < 0 ? "down" : "flat");
   } else { chg.textContent = ""; }
   $("since").textContent = `${short(series)} · ${b.label}`;
-  const hi = withData.length ? Math.max(...withData.map(c => c.h)) : null;
-  const lo = withData.length ? Math.min(...withData.map(c => c.l)) : null;
+  const hi = withData.length ? withData.reduce((v, c) => Math.max(v, c.h), -Infinity) : null;
+  const lo = withData.length ? withData.reduce((v, c) => Math.min(v, c.l), Infinity) : null;
   const burn = withData.reduce((a, c) => a + c.burn, 0);
-  const resetAt = live ? live.resets_at : (points.length ? points[points.length - 1].r[series] : null);
-  // pace: burn over the last hour (session) or day (weekly limits), projected to the reset
-  const windowS = series === "Current session" ? 3600 : 86400;
-  let recent = 0, prev = null;
-  for (const p of points) {
-    const v = p.v[series]; if (v == null) continue;
-    if (p.t >= b.now - windowS && prev != null && v > prev) recent += v - prev;
-    prev = v;
-  }
-  const perHour = recent / (windowS / 3600);
-  let pace = "–", warn = false;
-  if (last != null && resetAt && resetAt > b.now) {
-    const hrs = (resetAt - b.now) / 3600;
-    const projected = last + perHour * hrs;
-    if (perHour <= 0.01) pace = "Holding steady";
-    else if (projected >= 100) { pace = "100% by " + dayClock(b.now + (100 - last) / perHour * 3600); warn = true; }
+  const lastPoint = points.filter(p => p.v[series] != null).slice(-1)[0];
+  const resetAt = live ? live.resets_at : lastPoint?.r[series];
+  const rate = ended || stale ? null : recentRate(b.now);
+  let pace = ended ? "–" : "not enough recent checks", warn = false;
+  if (rate && last != null && resetAt > b.now) {
+    const hrs = (resetAt - b.now) / 3600, projected = last + rate.perHour * hrs;
+    if (rate.perHour <= 0.01) pace = "Holding steady";
+    else if (projected >= 100) { pace = "100% by " + dayClock(b.now + (100 - last) / rate.perHour * 3600); warn = true; }
     else pace = `${pct(projected, 0)} at reset`;
   }
   setStats([
     ["Open", pct(open)], ["High", pct(hi)], ["Low", pct(lo)], ["Burn", burn ? pts(burn) + " pts" : "–"],
-    ["Rate", perHour ? perHour.toFixed(1) + " pts/hr" : "–"], ["At this pace", pace, warn],
-    ["Resets", resetAt ? untilText(resetAt, b.now) : "–"],
+    ["Rate", rate ? `${rate.perHour.toFixed(1)} pts/hr over ${rate.seconds < 3600 ? `${Math.round(rate.seconds / 60)} min` : rate.seconds < 172800 ? `${+(rate.seconds / 3600).toFixed(1)} h` : `${+(rate.seconds / 86400).toFixed(1)} days`}` : ended ? "–" : "not enough recent checks"],
+    ["At this pace", pace, warn], ["Resets", !ended && resetAt ? untilText(resetAt, b.now) : "–"],
   ]);
 }
 const cv = $("cv"), ctx = cv.getContext("2d");
 let B = null, G = null, hover = null;
 function draw() {
+  $("legend").className = "legend";
   const { W, H } = canvasSize();
   const b = B, withData = b.candles.filter(c => c.n);
-  $("empty").hidden = withData.length > 1;
-  if (withData.length < 2) {
+  const sampleCount = withData.reduce((n, c) => n + c.n, 0), state = seriesStates().get(series);
+  const hasGap = b.gaps.some(g => g.to > b.start && g.from < b.now);
+  $("empty").hidden = sampleCount > 1 || (sampleCount && hasGap);
+  if (!$("empty").hidden) {
     const n = points.filter(p => p.v[series] != null).length;
-    showEmpty(n ? "Your chart is getting started" : "Your chart starts now",
+    if (state?.ended) showEmpty("This series has ended", `Last sample ${fullDay(state.last)}. Choose ALL to inspect its loaded history.`);
+    else if (hasGap) showEmpty("No checks in this range", "No usage samples were recorded here. Try a longer range.");
+    else showEmpty(n ? "Your chart is getting started" : "Your chart starts now",
       (n ? `${n} sample${n === 1 ? "" : "s"} so far in this range. ` : "") +
-      "The card saves one every time it checks your usage (every 5 minutes while your Mac is awake), so candles fill in over the next hour. The Tokens view has your full history already.");
+      `The card saves one every time it checks your usage (every ${checkCadence()} minutes while your Mac is awake), so candles fill in over the next hour. The Tokens view has your full history already.`);
     $("legend").textContent = "";
     G = null; return;
   }
@@ -814,7 +901,7 @@ function draw() {
   const left = 12, axisW = 58, timeH = 24, top = 34;
   const plotW = W - left - axisW, volH = Math.max(40, Math.round((H - top - timeH) * 0.2));
   const mainH = H - top - timeH - volH - 10, volTop = top + mainH + 10;
-  let hi = Math.max(...withData.map(c => c.h)), lo = Math.min(...withData.map(c => c.l));
+  let hi = withData.reduce((v, c) => Math.max(v, c.h), -Infinity), lo = withData.reduce((v, c) => Math.min(v, c.l), Infinity);
   const live = currentLimit(); if (live) { hi = Math.max(hi, live.pct); lo = Math.min(lo, live.pct); }
   const pad = Math.max((hi - lo) * 0.12, 0.6, (4 - (hi - lo)) / 2); // at least a 4-point window
   hi += pad; lo = Math.max(0, lo - pad);
@@ -840,15 +927,33 @@ function draw() {
     if (xx - ctx.measureText(label).width / 2 < 2) continue; // would be cut off at the left edge
     ctx.fillStyle = C.muted; ctx.fillText(label, xx, H - 7);
   }
+  ctx.font = "10px -apple-system, sans-serif";
+  const markers = resetLayout(b.resets, xAt, left, left + plotW, ctx.measureText("reset").width);
   ctx.setLineDash([2, 4]); ctx.textAlign = "left";
-  for (const r of b.resets) {
-    const xx = Math.round(xAt(r)) + .5;
-    if (xx < left || xx > left + plotW) continue;
+  for (const x of markers.ticks) {
+    const xx = Math.round(x) + .5;
     ctx.strokeStyle = C.muted; ctx.globalAlpha = .5; ctx.beginPath(); ctx.moveTo(xx, top); ctx.lineTo(xx, volTop + volH); ctx.stroke();
-    ctx.globalAlpha = 1; ctx.fillStyle = C.muted; ctx.font = "10px -apple-system, sans-serif"; ctx.fillText("reset", xx + 3, top + 10);
   }
+  ctx.globalAlpha = 1; ctx.fillStyle = C.muted;
+  for (const x of markers.labels) ctx.fillText("reset", x, top + 10);
+  if (markers.summary) ctx.fillText(markers.summary, left + 3, top + 10);
   ctx.setLineDash([]);
-  const maxBurn = Math.max(0.1, ...b.candles.map(c => c.burn));
+  // Neutral wording: missing checks don't tell us why collection stopped.
+  ctx.textAlign = "center";
+  let gapLabelEdge = left;
+  for (const gap of b.gaps) {
+    if (gap.to - gap.from <= 6 * 3600) continue;
+    const x1 = Math.max(left, xAt(gap.from)), x2 = Math.min(left + plotW, xAt(gap.to));
+    if (x2 <= x1) continue;
+    ctx.globalAlpha = .08; ctx.fillStyle = C.muted; ctx.fillRect(x1, top + 18, x2 - x1, mainH - 18);
+    ctx.globalAlpha = 1;
+    const width = ctx.measureText("no checks").width;
+    const mid = Math.max(left + width / 2, Math.min(left + plotW - width / 2, (x1 + x2) / 2));
+    if (mid - width / 2 >= gapLabelEdge) {
+      ctx.fillText("no checks", mid, top + 28); gapLabelEdge = mid + width / 2 + 8;
+    }
+  }
+  const maxBurn = b.candles.reduce((max, c) => Math.max(max, c.burn), 0.1);
   b.candles.forEach((c, i) => {
     if (!c.burn) return;
     const h = Math.max(1, c.burn / maxBurn * (volH - 4));
@@ -858,27 +963,31 @@ function draw() {
   ctx.globalAlpha = 1;
   ctx.fillStyle = C.muted; ctx.font = "10px -apple-system, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
   ctx.fillText("BURN", left + 2, volTop + 2);
-  b.candles.forEach((c, i) => {
-    if (!c.n) return;
-    const col = c.c > c.o ? C.up : c.c < c.o ? C.down : C.muted;
+  b.candles.forEach(c => c.parts.forEach(part => {
+    const col = part.c > part.o ? C.up : part.c < part.o ? C.down : C.muted;
     ctx.fillStyle = col; ctx.strokeStyle = col;
-    const xx = Math.round(cx(i)) + .5;
-    ctx.beginPath(); ctx.moveTo(xx, y(c.h)); ctx.lineTo(xx, y(c.l)); ctx.lineWidth = 1; ctx.stroke();
-    const yTop = y(Math.max(c.o, c.c)), yBot = y(Math.min(c.o, c.c));
-    ctx.fillRect(cx(i) - bodyW / 2, yTop, bodyW, Math.max(1.5, yBot - yTop));
-  });
+    const x1 = xAt(part.from), x2 = xAt(part.to), mid = (x1 + x2) / 2;
+    const width = Math.max(1, Math.min(bodyW, x2 - x1));
+    const xx = Math.round(mid) + .5;
+    ctx.beginPath(); ctx.moveTo(xx, y(part.h)); ctx.lineTo(xx, y(part.l)); ctx.lineWidth = 1; ctx.stroke();
+    const yTop = y(Math.max(part.o, part.c)), yBot = y(Math.min(part.o, part.c));
+    ctx.fillRect(mid - width / 2, yTop, width, Math.max(1.5, yBot - yTop));
+  }));
   const ma = movingAverage(b.candles, 8);
   ctx.strokeStyle = C.ma; ctx.lineWidth = 1.5; ctx.beginPath();
   let started = false;
-  ma.forEach((v, i) => { if (v == null) return; const xx = cx(i), yy = y(v); started ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); started = true; });
+  ma.forEach((v, i) => { if (v == null) { started = false; return; } const parts = b.candles[i].parts, xx = xAt(parts[parts.length - 1].to), yy = y(v); started ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); started = true; });
   ctx.stroke();
   const lastC = withData[withData.length - 1];
   const lastV = live ? live.pct : lastC.c;
   const lastCol = lastC.c > lastC.o ? C.up : lastC.c < lastC.o ? C.down : C.muted;
   const ly = Math.round(y(lastV)) + .5;
-  ctx.setLineDash([4, 4]); ctx.strokeStyle = lastCol; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(left, ly); ctx.lineTo(left + plotW, ly); ctx.stroke(); ctx.setLineDash([]);
-  tag(left + plotW + 2, ly, pct(lastV), lastCol, C.tagInk);
+  if (!seriesStates().get(series)?.ended && !staleAt(current.fetched_at, b.now)) {
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = lastCol; ctx.lineWidth = 1;
+    const lastPart = lastC.parts[lastC.parts.length - 1];
+    ctx.beginPath(); ctx.moveTo(xAt(lastPart.to), ly); ctx.lineTo(left + plotW, ly); ctx.stroke(); ctx.setLineDash([]);
+    tag(left + plotW + 2, ly, pct(lastV), lastCol, C.tagInk);
+  }
   if (hover) {
     const i = Math.max(0, Math.min(b.n - 1, Math.floor((hover.x - left) / slot)));
     const xx = Math.round(cx(i)) + .5, yy = Math.round(Math.max(top, Math.min(top + mainH, hover.y))) + .5;
@@ -891,7 +1000,10 @@ function draw() {
     const tw = ctx.measureText(tl).width + 12;
     ctx.fillStyle = C.ink; ctx.fillRect(xx - tw / 2, H - timeH + 2, tw, 18);
     ctx.fillStyle = C.bg; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(tl, xx, H - timeH + 11);
-    legend(b.candles[i], ma[i]);
+    const at = b.start + (hover.x - left) / plotW * b.n * b.bucket;
+    const gap = b.gaps.find(g => at > g.from && at < g.to);
+    if (gap) $("legend").textContent = `no checks · ${fullDay(gap.from)}, ${clock(gap.from)} – ${fullDay(gap.to)}, ${clock(gap.to)}`;
+    else legend(b.candles[i], ma[i]);
   } else {
     legend(lastC, ma[b.candles.indexOf(lastC)]);
   }
@@ -921,10 +1033,11 @@ function render() {
   tabs($("ranges"), RANGES.map(r => ({ key: r.k, text: r.k })), range, (k) => { range = k; store.set("range", k); render(); });
   $("ranges").hidden = view === "history"; // History always shows the whole account
   $("tip").hidden = true;
+  $("freshness").hidden = true;
   if (view === "history") {
     tabs($("sub"), HMETRICS.map(m => ({ key: m.k, text: m.text })), hmetric, (k) => { hmetric = k; store.set("hmetric", k); render(); });
     TK = buildHistory();
-    quoteHistory(TK); drawTokens(); tableHistory(TK);
+    quoteHistory(TK); tableHistory(TK);
     const through = archive.computed && DATE_RE.test(archive.computed) ? ` · daily stats through ${day(localDay(archive.computed))}` : "";
     $("foot").textContent = INIT.demo ? "Demo data" : !INIT.importHistory
       ? "Only Claude Code's recent logs. For older history, turn it on in setup (Option-click the buddy) or set import_history = true in config.lua"
@@ -935,23 +1048,29 @@ function render() {
   } else if (view === "tokens") {
     tabs($("sub"), METRICS.map(m => ({ key: m.k, text: m.text })), metric, (k) => { metric = k; store.set("metric", k); render(); });
     TK = buildTokens();
-    quoteTokens(TK); drawTokens(); tableTokens(TK);
+    quoteTokens(TK); tableTokens(TK);
     const upd = tokMeta.updated;
-    $("foot").textContent = INIT.demo ? "Demo data" : tokHours.length
-      ? `From Claude Code's logs on this Mac since ${day(tokHours[0].t)} · updated ${upd ? clock(upd) : "–"}` : "From Claude Code's logs on this Mac";
+    $("foot").textContent = (INIT.demo ? "Demo data" : tokHours.length || tokDesktop.length
+      ? `From Claude Code / Cowork logs on this Mac since ${day(firstTokenTime(TK.now))} · updated ${upd ? clock(upd) : "–"}` : "From Claude Code / Cowork logs on this Mac")
+      + (upd && staleAt(upd, TK.now) ? ` · token data ${ageText(upd, TK.now)}` : "")
+      + (TK.partial ? " · includes recovered hours" : "");
     $("footR").textContent = "API value = what these tokens cost at API list prices; plans don't charge per token";
   } else {
-    const list = seriesNames();
-    if (list.length && !list.includes(series)) series = list[0];
-    tabs($("sub"), list.map(l => ({ key: l, text: short(l) })), series, (k) => { series = k; store.set("series", k); render(); });
+    const states = seriesStates(), list = seriesNames(states);
+    if (!list.includes(series) || (!seriesPicked && states.get(series)?.ended)) series = list.find(l => !states.get(l).ended) || list[0];
+    tabs($("sub"), list.map(l => ({ key: l, text: short(l) + (states.get(l).ended ? ` · ended ${day(states.get(l).last)}` : "") })),
+      series, (k) => { series = k; seriesPicked = true; store.set("series", k); render(); });
     $("table").hidden = true;
-    B = build(); quote(B); draw();
+    B = build(); quote(B);
     const n = points.filter(p => p.v[series] != null).length;
     const firstT = points.length ? points[0].t : null;
     $("foot").textContent = INIT.demo ? "Demo data" :
-      firstT ? `${n} samples since ${day(firstT)}, ${clock(firstT)} · one every 5 minutes while your Mac is awake` : "No samples yet";
+      firstT ? `${n} samples since ${day(firstT)}, ${clock(firstT)}` + (states.get(series)?.ended
+        ? ` · ended ${day(states.get(series).last)}` : ` · one every ${checkCadence()} minutes while your Mac is awake`) : "No samples yet";
     $("footR").textContent = "Green candle = usage went up · data stays on this Mac";
   }
+  // Tables and wrapped footers change the available height. Measure only after layout is final.
+  if (view === "limits") draw(); else drawTokens();
 }
 function redraw() { if (view !== "limits") { if (TK) drawTokens(); } else if (G || B) draw(); }
 $("wrap").addEventListener("mousemove", (e) => {
@@ -985,7 +1104,7 @@ function demoPoints() {
                r: { "Current session": sessReset || t + 5 * 3600, "Week · all models": weekReset, "Week · Sonnet": weekReset } });
   }
   const last = out[out.length - 1];
-  current = { plan: "max", limits: [
+  current = { plan: "max", fetched_at: now, limits: [
     { label: "Current session", pct: last.v["Current session"], resets_at: last.r["Current session"] },
     { label: "Week · all models", pct: last.v["Week · all models"], resets_at: weekReset },
     { label: "Week · Sonnet", pct: last.v["Week · Sonnet"], resets_at: weekReset } ] };

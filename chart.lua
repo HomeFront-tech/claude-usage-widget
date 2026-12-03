@@ -28,7 +28,8 @@ end
 
 -- opts: dir, history (path of history.jsonl), tokens (path of tokens.json), billing (path of
 -- your own billing.json, optional), current (latest usage JSON), demo, importHistory (the
--- older history is being brought in; without it the History tab says how to turn it on)
+-- older history is being brought in; without it the History tab says how to turn it on),
+-- cadence (usage check interval in seconds, optional; defaults to 300)
 function K.open(opts)
   local demo = opts.demo == true
   if K.wv and K.demo == demo then
@@ -48,6 +49,8 @@ function K.open(opts)
   end
   local init = '{"demo":' .. tostring(opts.demo == true)
     .. ',"importHistory":' .. tostring(opts.importHistory == true)
+    -- hs.json.encode takes tables only, so the number is written by hand
+    .. ',"cadence":' .. string.format("%d", math.max(60, math.floor(tonumber(opts.cadence) or 300)))
     .. ',"current":' .. hs.json.encode(opts.current or {})
     .. ',"tokens":' .. tokensJSON(opts.tokens)
     .. ',"billing":' .. tokensJSON(opts.billing)

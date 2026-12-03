@@ -10,4 +10,33 @@ return function(t, dir)
   K.demo = false
   K.push({ t = 123, v = {} }, { plan = "real" })
   t.eq(calls, 1, "normal charts receive usage refreshes")
+
+  -- Capture INIT without opening a native window or reading any user data.
+  local realNew, realUC, realFocus, realScreen = hs.webview.new, hs.webview.usercontent.new, hs.focus, hs.screen.mainScreen
+  local html
+  local ok, err = pcall(function()
+    hs.webview.new = function()
+      return setmetatable({}, { __index = function(_, k)
+        if k == "html" then return function(self, h) html = h; return self end end
+        return function(self) return self end
+      end })
+    end
+    hs.webview.usercontent.new = function() return { setCallback = function(self) return self end } end
+    hs.focus = function() end
+    hs.screen.mainScreen = function() return { frame = function() return { x = 0, y = 0, w = 1200, h = 900 } end } end
+    local opts = { dir = dir, history = t.tmpdir() .. "/missing-history.jsonl" }
+    for _, cadence in ipairs({ 300, 600, 900, 1800 }) do
+      opts.cadence = cadence
+      dofile(dir .. "/chart.lua").open(opts)
+      local init = hs.json.decode(html:match("const INIT = (.-) ||"))
+      t.eq(init.cadence, cadence, "INIT carries the check cadence in seconds")
+    end
+    opts.cadence = nil
+    dofile(dir .. "/chart.lua").open(opts)
+    local init = hs.json.decode(html:match("const INIT = (.-) ||"))
+    t.eq(init.cadence, 300, "old callers keep the five-minute cadence")
+    t.eq(#init.points, 0, "missing history still loads")
+  end)
+  hs.webview.new, hs.webview.usercontent.new, hs.focus, hs.screen.mainScreen = realNew, realUC, realFocus, realScreen
+  t.ok(ok, "chart INIT spec ran" .. (ok and "" or (": " .. tostring(err))))
 end
