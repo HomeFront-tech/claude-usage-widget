@@ -65,16 +65,19 @@ VERSION = 2  # of how the tallies are counted: a state from an older one rescans
 OPEN_HOURS = 12  # how long a reply's output can still be topped up by a later line
 
 # API list prices in dollars per million tokens: (input, output, cache read).
+# Source: platform.claude.com/docs/en/about-claude/pricing (2026-12-03).
 # Cache writes cost 1.25x input (5-minute cache) or 2x input (1-hour cache); fast mode
-# doubles everything. Longest matching prefix wins; unknown models get no dollar value.
+# doubles everything. Only known IDs and dated/context aliases match; unknown models get no dollar value.
 PRICES = {
     "claude-fable-5-2": (8.0, 40.0, 0.20), "claude-mythos-5-2": (8.0, 40.0, 0.20),
     "claude-fable-5-1": (10.0, 50.0, 0.25), "claude-mythos-5-1": (10.0, 50.0, 0.25),
-    "claude-fable-5": (10.0, 50.0, 1.0),
+    "claude-fable-5": (10.0, 50.0, 1.0), "claude-mythos-5": (10.0, 50.0, 1.0),
     "claude-opus-5-5": (4.0, 20.0, 0.20), "claude-opus-5": (5.0, 25.0, 0.50),
     "claude-opus-4-8": (5.0, 25.0, 0.50), "claude-opus-4-7": (5.0, 25.0, 0.50),
     "claude-opus-4-6": (5.0, 25.0, 0.50), "claude-opus-4-5": (5.0, 25.0, 0.50),
-    "claude-sonnet-5-5": (2.0, 10.0, 0.20), "claude-sonnet-5": (2.0, 10.0, 0.20),
+    "claude-opus-4-1": (15.0, 75.0, 1.50), "claude-opus-4": (15.0, 75.0, 1.50),
+    "claude-sonnet-4": (3.0, 15.0, 0.30),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10), "claude-sonnet-5": (2.0, 10.0, 0.20),
     "claude-sonnet-4-6": (3.0, 15.0, 0.30), "claude-sonnet-4-5": (3.0, 15.0, 0.30),
     "claude-haiku-5-5": (0.10, 0.50, 0.01), "claude-haiku-4-5": (1.0, 5.0, 0.10),
 }
@@ -83,7 +86,8 @@ PRICES = {
 def price_for(model):
     best = None
     for prefix in PRICES:
-        if model.startswith(prefix) and (best is None or len(prefix) > len(best)):
+        if (model.startswith(prefix) and re.fullmatch(r"(?:[-@]\d{8})?(?:\[[^\]]+\])?", model[len(prefix):])
+                and (best is None or len(prefix) > len(best))):
             best = prefix
     return PRICES.get(best)
 
@@ -129,6 +133,56 @@ def save(path, obj):
     with open(tmp, "w") as f:
         json.dump(obj, f, separators=(",", ":"))
     os.replace(tmp, path)
+
+
+def valid_state(state):
+    """Accept legacy checkpoints, but never restore an invalid offsets/counts container."""
+    if not isinstance(state, dict) or not isinstance(state.get("files"), dict) or not isinstance(state.get("seen"), list):
+        return False
+    if any(not isinstance(n, int) or n < 0 for n in state["files"].values()):
+        return False
+    if any(not isinstance(key, str) for key in state["seen"]):
+        return False
+    for key in ("sessions", "open", "file_identities", "buddy_records"):
+        if key in state and not isinstance(state[key], dict):
+            return False
+    if state.get("buddy_seen") is not None and not isinstance(state["buddy_seen"], dict):
+        return False
+    for row in state.get("file_identities", {}).values():
+        if (not isinstance(row, list) or len(row) != 4 or
+                any(not isinstance(n, int) or n < 0 for n in row[:3]) or not isinstance(row[3], str)):
+            return False
+    if "tally" in state:
+        tally = state["tally"]
+        if not isinstance(tally, dict):
+            return False
+        for source in ("hours", "desktop", "buddy"):
+            hours = tally.get(source, {})
+            if not isinstance(hours, dict):
+                return False
+            for stamp, hour in hours.items():
+                if not stamp.isdigit() or not isinstance(hour, dict) or not isinstance(hour.get("m"), dict):
+                    return False
+                for row in hour["m"].values():
+                    if (not isinstance(row, list) or len(row) != 6 or
+                            any(not isinstance(n, (int, float)) or n < 0 for n in row)):
+                        return False
+    return True
+
+
+def load_state():
+    state = load(STATE, None)
+    if valid_state(state):
+        return state
+    backup = load(STATE + ".bak", None)
+    return backup if valid_state(backup) else {}
+
+
+def save_state(state):
+    previous = load(STATE, None)
+    if valid_state(previous):
+        save(STATE + ".bak", previous)
+    save(STATE, state)
 
 
 def add_session(sessions, sess, hour, tokens, cost, replies):
@@ -257,23 +311,34 @@ def scan_log(raw_lines, hours, seen, live, sessions, recovered=False):
     return counted
 
 
-def scan_all(hours, desktop, offsets, seen, live, sessions):
-    """Read what's new in every log. Returns how many replies counted."""
+def scan_all(hours, desktop, offsets, seen, live, sessions, identities=None):
+    """Read appended lines, or replay a replaced log through reply deduplication."""
+    identities = {} if identities is None else identities
     counted = 0
     for tallies, paths in ((hours, log_files()), (desktop, desktop_files())):
         for path in paths:
             try:
-                size = os.path.getsize(path)
+                with open(path, "rb") as f:
+                    stat = os.fstat(f.fileno())
+                    size = stat.st_size
+                    prefix = f.read(256)
+                    old = identities.get(path)
+                    identity = [stat.st_dev, stat.st_ino, len(prefix),
+                                hashlib.sha256(prefix).hexdigest()[:16]]
+                    start = offsets.get(path, 0)
+                    # Compare only the previous prefix length: appending to a short file is normal.
+                    changed = old is not None and (old[:2] != identity[:2] or
+                              hashlib.sha256(prefix[:old[2]]).hexdigest()[:16] != old[3])
+                    if changed or start > size:
+                        start = 0
+                        offsets[path] = 0  # persist a reset even when this scan sees an empty log
+                    identities[path] = identity  # old offset-only states gain identity without replay
+                    if start == size:
+                        continue
+                    f.seek(start)
+                    chunk = f.read(size - start)
             except OSError:
                 continue
-            start = offsets.get(path, 0)
-            if start > size:  # the log was rewritten; reread it (counted replies are skipped)
-                start = 0
-            if start == size:
-                continue
-            with open(path, "rb") as f:
-                f.seek(start)
-                chunk = f.read(size - start)
             end = chunk.rfind(b"\n") + 1  # leave a half-written last line for next time
             counted += scan_log(chunk[:end].splitlines(), tallies, seen, live, sessions)
             offsets[path] = start + end
@@ -330,6 +395,7 @@ def saved_session(cfg, hours, seen, sessions, first, whole):
     under its earlier id, so on a whole day this total would count them twice. A session with
     no prompt on record can't be dated and stays out."""
     tallied = {s for h in hours.values() for s in h.get("s") or []}
+    factor = cache_write_factor(hours)
     added = 0
     for project in (cfg.get("projects") or {}).values() if isinstance(cfg, dict) else ():
         sess = str((project or {}).get("lastSessionId") or "")[:8]
@@ -347,7 +413,10 @@ def saved_session(cfg, hours, seen, sessions, first, whole):
             name = model.split("[")[0]  # claude-opus-5[1m] is claude-opus-5
             inp, out, write, read = [u.get(k) or 0 for k in ("inputTokens", "outputTokens",
                                      "cacheCreationInputTokens", "cacheReadInputTokens")]
-            cost = u.get("costUSD") or usage_cost(name, inp, out, write, read, write)
+            cost = u.get("costUSD")
+            if cost is None:
+                # No TTL split: estimate the 1-hour share from the logged cache-write costs.
+                cost = usage_cost(name, inp, out, write, read, write * (factor - 1.25) / .75)
             m = h["m"].setdefault(name, [0, 0, 0, 0, 0, 0.0])
             m[0] += inp; m[1] += out; m[2] += write; m[3] += read; m[5] = round(m[5] + cost, 6)
             add_session(sessions, sess, hour, inp + out + write + read, cost, 0)
@@ -414,8 +483,11 @@ def tally_buddy(entry: dict, buddy: dict) -> bool:
     except (KeyError, ValueError, AttributeError, TypeError):
         return False
     models = entry.get("models")
-    if models is None:
-        models = {"unknown": [entry.get("input_tokens") or 0,
+    if not models:
+        model = entry.get("model") or "unknown"
+        if not isinstance(model, str) or not model.startswith(("claude-", "ollama:")):
+            model = "unknown"
+        models = {model: [entry.get("input_tokens") or 0,
                               entry.get("output_tokens") or 0,
                               entry.get("cache_creation_input_tokens") or 0,
                               entry.get("cache_read_input_tokens") or 0, 0]}
@@ -540,11 +612,13 @@ def merge_prompts(arch, key, path):
 
 def update_archive(write=True):
     """archive.json plus whatever Claude Code's files hold now. write=False changes nothing."""
-    arch = load(ARCHIVE, {})
+    arch = load(ARCHIVE, None) if os.path.exists(ARCHIVE) else {}
     if not isinstance(arch, dict):
-        arch = {}
+        raise ValueError("Cannot read archive.json; keeping the last published history")
     arch.setdefault("stats", {})
     arch.setdefault("prompts", {})
+    # Validate the retained archive before merging or writing over any of it.
+    archive_view(arch, {})
     for key, path in config_files("stats-cache.json").items():
         try:
             merge_stats(arch, key, path, snapshot=write)
@@ -563,12 +637,17 @@ def update_archive(write=True):
 def scan():
     """Print what older history there is, for the setup wizard, without writing anything."""
     imported = os.path.exists(ARCHIVE)
-    view = archive_view(update_archive(write=False), {})
+    archive_error = None
+    try:
+        view = archive_view(update_archive(write=False), {})
+    except Exception:
+        view = (load(TALLY, {}) or {}).get("archive") or {"days": {}, "prompts": {}, "messages": 0}
+        archive_error = "Cannot read archive.json; keeping the last published history"
     days = sorted(d for d, v in view["days"].items() if v["m"] or any(v["a"]))
     tokens = sum(sum(x[:4]) for v in view["days"].values() for x in v["m"].values())
     prompt_hours = sorted(int(h) for h in view["prompts"])
     print(json.dumps({
-        "ok": True, "imported": imported, "days": len(days), "from": days[0] if days else None,
+        "ok": True, "archive_error": archive_error, "imported": imported, "days": len(days), "from": days[0] if days else None,
         "to": days[-1] if days else None, "tokens": tokens, "messages": view["messages"],
         "prompts": sum(p[0] for p in view["prompts"].values()),
         "prompts_from": prompt_hours[0] if prompt_hours else None,
@@ -690,6 +769,30 @@ def value_records(hours, archive, desktop=None, replaced=None):
     return recs
 
 
+def unpriced_records(hours, archive, buddy=None, desktop=None):
+    """Use the same archive substitutions as value_records; local models are free by design."""
+    replaced = set()
+    value_records(hours, archive, replaced=replaced)
+    rows = [(int(t), h["m"]) for t, h in hours.items()
+            if int(t) // 86400 * 86400 not in replaced]
+    for date, day in ((archive or {}).get("days") or {}).items():
+        try:
+            stamp = calendar.timegm(time.strptime(date, "%Y-%m-%d"))
+        except ValueError:
+            continue
+        if stamp in replaced:
+            rows.append((stamp + 43200, day.get("m") or {}))
+    for source in (desktop, buddy):
+        rows.extend((int(t), h.get("m") or {}) for t, h in (source or {}).items())
+    return [(t, model, sum(m[:4])) for t, models in rows for model, m in models.items()
+            if not model.startswith("ollama:") and price_for(model) is None and sum(m[:4]) > 0]
+
+
+def unpriced_total(records, start=0, end=float("inf")):
+    rows = [(model, n) for t, model, n in records if start <= t < end]
+    return {"tokens": sum(n for _, n in rows), "models": sorted({model for model, _ in rows})}
+
+
 def missing_days(recs, prompts):
     """UTC days (as day numbers) with prompts typed but no token numbers of any kind, oldest
     first. chart.html finds the same days from its own records."""
@@ -774,7 +877,10 @@ def _day(date):
 def paid_between(billing, plan_price, start, end):
     """What you paid for [start, end): each billing.json charge spread evenly over its days, from
     `from` up to but not including `to` (back-to-back receipts share that date), and plan_price
-    a month for days no charge covers. None when nothing covers any of it."""
+    in US dollars a month for days no charge covers. Mixed currencies are not converted;
+    paid is None when nothing covers any of it."""
+    if end <= start:
+        return {"paid": None, "paid_currency": (billing or {}).get("currency") or "$"}
     charges = []
     for c in (billing or {}).get("charges") or []:
         try:
@@ -790,19 +896,26 @@ def paid_between(billing, plan_price, start, end):
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
     total, covered = 0.0, False
+    receipts, fallback = False, False
     lt = time.localtime(start)
     day = _local(lt.tm_year, lt.tm_mon, lt.tm_mday)
     while day < end:
         lt = time.localtime(day)
         nxt = _local(lt.tm_year, lt.tm_mon, lt.tm_mday + 1)
         rate = next((r for f, t, r in charges if f <= day < t), None)
+        if rate is not None:
+            receipts = True
         if rate is None and plan_price:
             rate = plan_price / calendar.monthrange(lt.tm_year, lt.tm_mon)[1]
+            fallback = True
         if rate is not None:
             total += rate * (min(end, nxt) - max(start, day)) / (nxt - day)
             covered = True
         day = nxt
-    return round(total, 4) if covered else None
+    currency = (billing or {}).get("currency") or "$"
+    if fallback:
+        currency = "mixed" if receipts and currency not in ("$", "US$", "USD") else "$"
+    return {"paid": round(total, 4) if covered else None, "paid_currency": currency}
 
 
 def periods(hours, archive, buddy, billing, plan_price, now, session_start, week_start, desktop=None):
@@ -815,9 +928,13 @@ def periods(hours, archive, buddy, billing, plan_price, now, session_start, week
     code = value_records(hours, archive, replaced=replaced)
     recs = sorted(code + [(int(t), sum(m[5] for m in h["m"].values())) for t, h in (desktop or {}).items()])
     gaps = [d for d in missing_days(code, (archive or {}).get("prompts")) if d < int(now) // 86400]
-    partial = {int(t) // 86400 for t, h in hours.items() if h.get("r") and int(t) // 86400 * 86400 not in replaced}
+    partial = {int(t) // 86400 for t, h in hours.items() if h.get("r") and int(t) <= now and int(t) // 86400 * 86400 not in replaced}
     brecs = sorted((int(t), sum(m[5] for m in (h.get("m") or {}).values())) for t, h in (buddy or {}).items())
+    future_rows = sum(t > now for t, _ in recs + brecs)
+    recs = [(t, n) for t, n in recs if t <= now]
+    brecs = [(t, n) for t, n in brecs if t <= now]
     sums, bsums = _sums(recs), _sums(brecs)
+    unpriced = unpriced_records(hours, archive, buddy, desktop)
     starts = period_starts(now, session_start, week_start)
     first = recs[0][0] if recs else None
     first_day = _day(time.strftime("%Y-%m-%d", time.localtime(first))) if first is not None else None
@@ -827,15 +944,17 @@ def periods(hours, archive, buddy, billing, plan_price, now, session_start, week
         s = spread(past_totals(recs, key, starts, now, sums))
         out[key] = {
             "from": start,
-            "value": round(_between(sums, start, float("inf")), 4),
-            "buddy": round(_between(bsums, start, float("inf")), 4),
-            "paid": paid_between(billing, plan_price, paid_from, now) if paid_from is not None else None,
+            "unpriced": unpriced_total(unpriced, start, int(now) + 1),
+            "future_rows": future_rows,
+            "value": round(_between(sums, start, int(now) + 1), 4),
+            "buddy": round(_between(bsums, start, int(now) + 1), 4),
+            **paid_between(billing, plan_price, paid_from if paid_from is not None else now, now),
             "spread": round(s, 4) if s is not None else None,
             "rolling": key == "session" and not session_start,  # the last 5 hours: it moves, never starts over
             "missing": sum(1 for d in gaps if d * 86400 + 86400 > start),
             "partial": sum(1 for d in partial if d * 86400 + 86400 > start),
         }
-    return {"first": first, "has_buddy": buddy is not None, "list": out}
+    return {"first": first, "has_buddy": buddy is not None, "future_rows": future_rows, "list": out}
 
 
 def _arg(name):
@@ -855,7 +974,7 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     lock = open(os.path.join(OUT_DIR, "tokens.lock"), "w")
     fcntl.flock(lock, fcntl.LOCK_EX)  # one run at a time, until this one ends
-    state = load(STATE, {})
+    state = load_state()
     # The checkpoint owns both counts and offsets; tokens.json is only its UI copy.
     tally = state.get("tally") if isinstance(state.get("tally"), dict) else load(TALLY, None)
     if tally is None and os.path.exists(TALLY):  # a stored history is never replaced unread
@@ -863,25 +982,29 @@ def main():
     tally = tally or {}
     hours, desktop = tally.get("hours", {}), tally.get("desktop", {})
     offsets, seen = state.get("files", {}), set(state.get("seen", []))
+    identities = state.get("file_identities", {})
     sessions, live = state.get("sessions", {}), state.get("open", {})
     buddy = tally.get("buddy", {})
     rebuild = "--rebuild" in sys.argv or (state.get("v") != VERSION and bool(state or hours))
     if rebuild:
         backup_tallies("rebuild")
-    counted = scan_all(hours, desktop, offsets, seen, live, sessions) if state or not hours else 0
+    counted = scan_all(hours, desktop, offsets, seen, live, sessions, identities) if state or not hours else 0
     if rebuild:  # rescan from nothing and merge: it corrects what's stored and loses nothing
         fresh_hours, fresh_desktop, fresh_sessions, fresh_seen, offsets = {}, {}, {}, set(), {}
-        scan_all(fresh_hours, fresh_desktop, offsets, fresh_seen, {}, fresh_sessions)
+        identities = {}
+        scan_all(fresh_hours, fresh_desktop, offsets, fresh_seen, {}, fresh_sessions, identities)
         hours, desktop = merge_hours(hours, fresh_hours), merge_hours(desktop, fresh_desktop)
         sessions = merge_sessions(sessions, fresh_sessions)
         seen |= fresh_seen
         live = {}  # a merged count can be above what the rescan saw, so nothing tops up from it
     history = None
+    archive_error = tally.get("archive_error")
     if "--history" in sys.argv:
         try:
             history = update_archive()
-        except Exception:  # importing can still use the last saved prompt history
-            pass
+            archive_error = None
+        except Exception:  # keep the failed file and the last published view
+            archive_error = "Cannot refresh archive.json; keeping the last published history"
     imported = None
     if "--import" in sys.argv:
         at = sys.argv.index("--import") + 1
@@ -944,17 +1067,25 @@ def main():
             buddy = merge_buddy(stored_buddy, buddy)
         buddy_identity = identity
     first = min((int(h) for h in hours), default=None)
-    archive = None
+    archive = tally.get("archive")
     if "--history" in sys.argv:
         try:
             archive = archive_view(history, hours) if history is not None else tally.get("archive")
         except Exception:  # never lose the hourly tallies over the archive; keep the last good one
             archive = tally.get("archive")
+            archive_error = "Cannot read archive history; keeping the last published history"
     tasks = task_tally(sessions, task_session_ids(os.environ.get("BUDDY_TASKS_DIR") or TASKS_DIR))
-    tally = {"updated": int(time.time()), "first": first, "hours": hours, "desktop": desktop,
-             "buddy": buddy, "tasks": tasks, "archive": archive}
+    now = time.time()
+    future_rows = sum(t > now for t, _ in value_records(hours, archive, desktop))
+    future_rows += sum(int(t) > now for t in buddy)
+    tally = {"updated": int(now), "first": first, "hours": hours, "desktop": desktop,
+             "buddy": buddy, "tasks": tasks, "archive": archive,
+             "archive_error": archive_error,
+             "future_rows": future_rows,
+             "unpriced": unpriced_total(unpriced_records(hours, archive, buddy, desktop))}
     since = time.time() - OPEN_HOURS * 3600
-    save(STATE, {"v": VERSION, "files": offsets, "seen": sorted(seen), "buddy_offset": buddy_offset,
+    save_state({"v": VERSION, "files": offsets, "file_identities": {p: identities[p] for p in offsets if p in identities},
+                 "seen": sorted(seen), "buddy_offset": buddy_offset,
                  "buddy_identity": buddy_identity, "buddy_seen": buddy_seen, "buddy_records": buddy_records,
                  "tally": tally,
                  "sessions": sessions, "open": {k: v for k, v in live.items() if int(v[0]) >= since}})
@@ -992,7 +1123,8 @@ def main():
     all_tokens = sum(spark) + buddy_claude
     print(json.dumps({"ok": True, "new": counted, "tokens24h": sum(spark), "replies24h": replies,
                       "cost24h": round(cost, 2), "spark": spark, "first": first, "periods": value,
-                      "buddy24h": buddy24h,
+                      "buddy24h": buddy24h, "unpriced": tally["unpriced"],
+                      "archive_error": archive_error, "future_rows": tally["future_rows"],
                       "share24h": buddy_claude / all_tokens if all_tokens else 0.0,
                       "imported": imported, "seconds": round(time.time() - started, 2)}))
 

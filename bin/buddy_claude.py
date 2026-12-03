@@ -38,4 +38,12 @@ def models_from(result: dict) -> dict[str, list[int]]:
                         counts.get("outputTokens") or 0,
                         write, counts.get("cacheReadInputTokens") or 0,
                         round(write * ratio)]
+    if not models:
+        counts = [usage.get("input_tokens") or 0, usage.get("output_tokens") or 0,
+                  total_write, usage.get("cache_read_input_tokens") or 0, one_hour]
+        if sum(counts[:4]) > 0:
+            model = result.get("model") or "unknown"
+            if not isinstance(model, str) or not model.startswith(("claude-", "ollama:")):
+                model = "unknown"  # routing aliases do not identify the model that actually ran
+            models[model] = counts
     return models

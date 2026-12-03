@@ -41,8 +41,8 @@ def out(obj):
 
 def epoch(iso):
     try:
-        return int(datetime.fromisoformat(iso).timestamp())
-    except (TypeError, ValueError):
+        return int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp())
+    except (AttributeError, TypeError, ValueError):
         return None
 
 
@@ -126,11 +126,12 @@ def normalize(data, plan):
     spend = data.get("spend") or {}
     if spend.get("enabled"):
         used, cap = spend.get("used") or {}, spend.get("limit") or {}
-        scale = 10 ** (used.get("exponent") or 2)
+        scale = 10 ** (2 if used.get("exponent") is None else used["exponent"])
+        cap_scale = 10 ** (2 if cap.get("exponent") is None else cap["exponent"])
         credits.append({
             "label": "Extra usage",
             "used": (used.get("amount_minor") or 0) / scale,
-            "limit": (cap.get("amount_minor") or 0) / scale if cap else None,
+            "limit": (cap.get("amount_minor") or 0) / cap_scale if cap else None,
             "pct": float(spend.get("percent") or 0),
             "resets_at": None,
         })
