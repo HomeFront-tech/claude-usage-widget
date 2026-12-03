@@ -45,8 +45,10 @@ return function(t, dir)
   M.say("Old queued words", "user")
   local oldSpeech = spoken[#spoken].cb
   M.titles.old = "Old title"
+  M.workflowAskedAt.old = 1000
   forget()
   t.eq(next(M.titles), nil, "Forget clears retained workflow titles")
+  t.eq(next(M.workflowAskedAt), nil, "Forget clears workflow request cooldowns")
   t.ok(stopCount > 0, "Forget cancels speech already waiting or playing")
   local waiting = #spoken
   oldWatchingNotice()

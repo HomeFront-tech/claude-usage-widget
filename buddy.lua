@@ -112,6 +112,7 @@ M.CH = M.Chatter.new({ level = CFG.chatter or "chatty", ambient = AMBIENT_EVERY 
   path = HOME .. "/Library/Application Support/claude-usage-widget/learn/workflows.json" })
 FORGET_STORES[#FORGET_STORES + 1] = M.CH
 M.titles = {}    -- the last window title seen for each thing he keeps track of, for workflow lines
+M.workflowAskedAt = {} -- request cooldown is separate from whether a reply spends chatter pace
 M.LOOK_GAP = 600 -- seconds between looks at the screen made because he ran out of fresh lines
 -- Topical lines (topics.lua): off unless config.lua has `topics`, and only with a brain.
 M.TOPICS = Brain and CFG.topics and dofile(DIR .. "/topics.lua").new(
@@ -1822,8 +1823,14 @@ end
 -- One line about the two windows you keep going between: from the brain when there is one
 -- (it gets both names and guesses the job), else a plain one.
 function M.workflowLine(wf, t)
+  local function pairBusy()
+    return Privacy.busy(wf.a.key or "", M.titles[wf.a.key] or "", false, nil)
+      or Privacy.busy(wf.b.key or "", M.titles[wf.b.key] or "", false, nil)
+  end
   local gate = HC.gate()
-  if gate.busy or not gate.watching then return end
+  if gate.busy or not gate.watching or pairBusy() then return end
+  local asked = M.workflowAskedAt
+  if asked[wf.id] and t - asked[wf.id] < 600 then return end
   local pending = M.workflowPending
   if pending and pending.id == wf.id and pending.generation == M.memoryGeneration then return end
   local CH = M.CH
@@ -1838,7 +1845,7 @@ function M.workflowLine(wf, t)
   local function deliver(line)
     if M.workflowPending == pending then M.workflowPending = nil end
     local current = HC.gate()
-    if generation ~= M.memoryGeneration or current.busy or not current.watching then return end
+    if generation ~= M.memoryGeneration or current.busy or not current.watching or pairBusy() then return end
     local cur = CH:workflow(now())
     if not cur or cur.id ~= wf.id then return end
     if say(line or plain, "small", nil, not line and key or nil) then
@@ -1855,9 +1862,11 @@ function M.workflowLine(wf, t)
     end
     pending = { id = wf.id, generation = generation }
     M.workflowPending = pending
+    asked[wf.id] = t -- even a suppressed reply must not re-arm an unprompted request
     local started = Brain.quip({ kind = "workflow", a = side(wf.a), b = side(wf.b), mins = mins, flips = wf.flips,
       times = times, days = days, unprompted = true }, deliver)
     if started then return end
+    asked[wf.id] = nil -- no request was accepted
     if M.workflowPending == pending then M.workflowPending = nil end
   end
   deliver(nil)
@@ -3496,6 +3505,7 @@ M.forget = function()
   M.memoryGeneration = (M.memoryGeneration or 0) + 1
   tgWaiting, tgBusy = {}, false
   M.tgHeld, M.tgMediaPending, M.titles = {}, 0, {}
+  M.workflowAskedAt = {}
   if NC then NC.queue = {} end
   if TK.endedTimer then TK.endedTimer:stop(); TK.endedTimer = nil end
   TK.endedNames = nil

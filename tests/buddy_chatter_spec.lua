@@ -250,10 +250,13 @@ return function(t, dir)
   -- Real privacy classifications, with fake settings and controlled context, exercise both
   -- the request gate and a call/full-screen change while the workflow reply is in flight.
   local P = assert(loadfile(dir .. "/privacy.lua", "t", setmetatable({ hs = {
-    settings = { get = function() return nil end }, timer = { secondsSinceEpoch = function() return 1000 end },
+    settings = { get = function() return nil end, set = function() end },
+    timer = { secondsSinceEpoch = function() return 1000 end },
   } }, { __index = _G })))()
   local busy, context = P.busy, {}
-  P.busy = function() return busy(context.bid, context.title, context.full, nil) end
+  P.busy = function(bid, title, full, mood)
+    return busy(bid, title, full, mood) or busy(context.bid, context.title, context.full, nil)
+  end
   local callbacks = {}
   local delayed = setmetatable({ busy = function() return false end, private = function() return false end,
     quip = function(ctx, done) callbacks[#callbacks + 1] = done; return true end },
@@ -263,9 +266,27 @@ return function(t, dir)
     end })
   S = sandbox(dir, { chatter = "chatty", wizard = 2, watch = true, halloween = false, ai = { engine = "ollama" } },
     { stubs = { ["brain.lua"] = delayed, ["privacy.lua"] = P, ["voice.lua"] = V } })
+  clock = hs.timer.secondsSinceEpoch()
   local wf = { id = "a + b", since = clock, flips = 3, told = 0,
     a = { key = "a", group = "a", label = "Editor" }, b = { key = "b", group = "b", label = "Preview" }, lastFlip = clock }
   S.M.CH.wf = wf
+
+  -- Arriving on the Notes side must also check the call in the other half of the pair.
+  context = { bid = "com.apple.Notes", title = "Project notes" }
+  local requests, spoken, pace = #callbacks, #pending, #S.M.CH.smalls
+  for _, call in ipairs({ { key = "us.zoom.xos", label = "Call", title = "Project discussion" },
+      { key = "meeting-page", label = "Browser", title = "Google Meet" } }) do
+    local notes = { key = "com.apple.Notes", label = "Notes" }
+    S.M.titles[notes.key], S.M.titles[call.key] = "Project notes", call.title
+    for _, pair in ipairs({ { call, notes }, { notes, call } }) do
+      local meeting = { id = "meeting + notes", since = clock, flips = 3, a = pair[1], b = pair[2] }
+      S.M.workflowLine(meeting, clock)
+      t.eq(#callbacks, requests, "neither title is sent when either half of the pair is a call")
+      t.eq(#pending, spoken, "the meeting pair stays silent with Notes in front")
+      t.eq(#S.M.CH.smalls, pace, "the meeting pair spends no chatter pace")
+    end
+  end
+
   for _, blocked in ipairs({ { bid = "us.zoom.xos" }, { title = "Google Meet" }, { full = true } }) do
     context = blocked
     local requests, spoken, pace = #callbacks, #pending, #S.M.CH.smalls
@@ -284,18 +305,43 @@ return function(t, dir)
     t.eq(#pending, spoken, "a call or full-screen change suppresses the delayed reply")
     t.eq(#S.M.CH.smalls, pace, "the suppressed late reply spends no pace")
     t.eq(wf.nextAt, nil, "the suppressed reply leaves the workflow allowance available")
+    context = {}
+    for _, elapsed in ipairs({ 1, 120, 599 }) do
+      S.M.workflowLine(wf, clock + elapsed)
+    end
+    t.eq(#callbacks, requests + 1, "three returns within ten minutes make exactly one brain request")
+    t.eq(#pending, spoken, "cooldown returns do not queue a stock fallback")
+    t.eq(#S.M.CH.smalls, pace, "cooldown returns spend no chatter pace")
+    S.step(1, 600); clock = clock + 600; wf.lastFlip = clock
   end
   context = {}
   local pace, spoken = #S.M.CH.smalls, #pending
+  local requests = #callbacks
   S.M.workflowLine(wf, clock)
-  S.M.memoryGeneration = (S.M.memoryGeneration or 0) + 1
-  callbacks[#callbacks]("A forgotten workflow line.")
+  t.eq(#callbacks, requests + 1, "the pair can request again at the ten-minute boundary")
+  -- The other window can become a browser meeting while Notes remains in front.
+  S.M.titles[wf.b.key] = "Google Meet"
+  callbacks[#callbacks]("A background meeting reply.")
+  t.eq(#pending, spoken, "delivery rechecks the other window's current title")
+  t.eq(#S.M.CH.smalls, pace, "a background meeting suppression spends no pace")
+  S.M.titles[wf.b.key] = "Preview"
+  S.step(1, 600); clock = clock + 600; wf.lastFlip = clock
+  S.M.workflowLine(wf, clock)
+  local oldReply = callbacks[#callbacks]
+  S.M.forget()
+  S.M.CH.wf = wf
+  oldReply("A forgotten workflow line.")
   t.eq(#pending, spoken, "a workflow reply from before Forget stays silent")
   t.eq(#S.M.CH.smalls, pace, "a forgotten workflow reply spends no pace")
+  requests = #callbacks
   S.M.workflowLine(wf, clock)
+  t.eq(#callbacks, requests + 1, "Forget clears the pair's request cooldown immediately")
   callbacks[#callbacks]("A current workflow line.")
   t.eq(#S.M.CH.smalls, pace + 1, "an accepted workflow line spends one allowance")
   t.ok(wf.nextAt ~= nil, "an accepted workflow line schedules its next opportunity")
+  requests = #callbacks
+  S.M.workflowLine(wf, clock + 599)
+  t.eq(#callbacks, requests, "an accepted reply also retains the ten-minute request cooldown")
 
   -- A silent session arrival never marks the visit or spends an allowance.
   S.M.sessionLineAt = clock + 1000
