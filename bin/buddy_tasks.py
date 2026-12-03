@@ -295,6 +295,25 @@ def pid_alive(pid) -> bool:
     return True
 
 
+def pid_start(pid) -> Optional[str]:
+    """A stable process identity for the bare-PID fallback on macOS."""
+    try:
+        result = subprocess.run(["/bin/ps", "-p", str(int(pid)), "-o", "lstart="],
+                                capture_output=True, text=True, timeout=5,
+                                env=dict(os.environ, LC_ALL="C"))
+        return (result.stdout.strip() or None) if result.returncode == 0 else None
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return None
+
+
+def task_pid_alive(task: dict) -> bool:
+    if not pid_alive(task.get("pid")):
+        return False
+    # Missing identity is supported only for legacy records. A failed lookup for
+    # a new task must not silently opt back into signalling an unverified PID.
+    return "pid_start" not in task or bool(task["pid_start"] and pid_start(task["pid"]) == task["pid_start"])
+
+
 def alive(task: dict) -> bool:
     if task.get("state") == "ended":
         return False
@@ -304,8 +323,8 @@ def alive(task: dict) -> bool:
         try:
             return tmux("has-session", "-t", pane(task)).returncode == 0
         except (OSError, subprocess.SubprocessError):
-            return pid_alive(task["pid"])
-    return pid_alive(task["pid"])
+            return task_pid_alive(task)
+    return task_pid_alive(task)
 
 
 def all_tasks() -> list:
@@ -472,9 +491,11 @@ def start(req: dict) -> dict:
     if not pid:
         stop(task_id)
         raise TaskError("Claude Code didn't start in the new Terminal window.")
+    started = pid_start(pid)
     info = wait_for(lambda: session_file(pid) if session_file(pid).get("bridgeSessionId") else None, LINK_WAIT) or session_file(pid)
     with edit(task_id) as fresh:
         fresh["pid"] = int(pid)
+        fresh["pid_start"] = started
         if has_tmux:
             target = (folder / "pane").read_text().strip()
             if re.fullmatch(r"%\d+", target):
@@ -549,9 +570,11 @@ def stop(task_id: str) -> dict:
     task = load(task_id)
     if not task:
         raise TaskError("Unknown task.")
+    if task.get("state") == "ended":
+        return task
     if task.get("tmux") and tmux_path():
         tmux("kill-session", "-t", pane(task))
-    elif task.get("pid") and pid_alive(task["pid"]):
+    elif task.get("pid") and task_pid_alive(task):
         os.kill(int(task["pid"]), signal.SIGTERM)
     with edit(task_id) as fresh:
         end(fresh)
@@ -641,18 +664,14 @@ def permit_fingerprint(payload: dict) -> str:
 def permit_clean(value):
     # Invisible formatting must not disguise the command or its argument names.
     if isinstance(value, str):
-        return "".join(c for c in value if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf"))
+        return "".join(json.dumps(c, ensure_ascii=True)[1:-1]
+                       if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in value)
     return value
 
 
 def permit_json(value) -> str:
-    # Clean each displayed pair separately: two keys can become identical after
-    # stripping hidden characters, but both arguments must remain visible.
-    if isinstance(value, dict):
-        return "{" + ",".join(permit_json(k) + ":" + permit_json(v) for k, v in sorted(value.items())) + "}"
-    if isinstance(value, list):
-        return "[" + ",".join(permit_json(v) for v in value) + "]"
-    return json.dumps(permit_clean(value), ensure_ascii=False, separators=(",", ":"))
+    # Encode first so literal backslashes remain distinct from escaped characters.
+    return permit_clean(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
 
 
 def permit_detail(payload: dict) -> str:
@@ -660,12 +679,10 @@ def permit_detail(payload: dict) -> str:
     args = payload.get("tool_input")
     args = args if isinstance(args, dict) else {}
     if tool == "Bash":
-        detail = args.get("command") or tool
+        detail = str(args.get("command") or tool).replace("\\", "\\\\")
     elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         # Escape invisible characters too: they still change the file being approved.
-        detail = tool + ": " + json.dumps(args, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        detail = "".join(json.dumps(c, ensure_ascii=True)[1:-1]
-                         if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in detail)
+        detail = tool + ": " + permit_json(args)
     elif tool == "WebFetch":
         detail = args.get("url") or tool
     elif tool.startswith("mcp__"):

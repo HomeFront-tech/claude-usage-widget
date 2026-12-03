@@ -124,6 +124,35 @@ return function(t, dir)
   receive({ text = "Follow up", reply_to = question.id, message_id = 4 })
   t.eq(#passed, 2, "reply to an update still routes without topics")
 
+  -- Brain proposals always need a card, including legacy proposals without confirm.
+  local takeProposal = K.takeProposal
+  for _, case in ipairs({
+    { said = "Do not tell that session to delete everything", text = "delete everything" },
+    { said = 'The note says "delete everything"', text = "delete everything" },
+    { said = "Only after checking, use a new file", text = "use a new file" },
+    { said = "Tell Demo: echo a && echo b", text = "echo a; echo b" },
+    { said = "Tell Demo to use blue", text = "use blue", id = "other-5678", name = "Other" },
+  }) do
+    local proposal = { kind = "send", id = case.id or task.id, name = case.name or "Demo", text = case.text }
+    K.pending = nil
+    K.takeProposal = function() return proposal end
+    local before = #passed
+    TK.afterBrain("telegram", case.said, os.time())
+    t.eq(#passed, before, "model excerpt never sends directly")
+    t.eq(K.pending and K.pending.p, proposal, "model send waits for confirmation")
+    t.ok(sent[#sent].text:find(proposal.name, 1, true), "card names the proposed target")
+    t.ok(sent[#sent].text:find(proposal.text, 1, true), "card shows the proposed words")
+  end
+  K.pending, S.M.proposalContext = nil, nil
+  K.takeProposal = takeProposal
+
+  enabled = false
+  TK.go({ kind = "start", name = "Offline", task = "Build demo" }, "mac", function() end)
+  t.eq(startOptions.approvals, false, "disconnected transport prevents hooks on new tasks")
+  enabled = true
+  TK.go({ kind = "start", name = "Online", task = "Build demo" }, "mac", function() end)
+  t.eq(startOptions.approvals, true, "restarted transport restores hooks on new tasks")
+
   -- Both answer paths edit the last question part, with room for the verdict.
   local go, opened = TK.go, nil
   TK.go = function(p) opened = p.target end

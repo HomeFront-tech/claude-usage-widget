@@ -141,20 +141,45 @@ class PermitSafetyTest(unittest.TestCase):
         summary = bt.permit_summary({"tool_name": "mcp__demo__remove", "tool_input": {"repo": "production"}})
         self.assertIn('"repo":"production"', summary)
 
-    def test_summary_strips_format_and_control_but_preserves_newline_tab(self):
+    def test_summary_escapes_format_and_control_characters(self):
         text = "echo\u202e one\x00\x1b\n\tend\u200b"
         self.assertEqual(bt.permit_summary({"tool_name": "Bash", "tool_input": {"command": text}}),
-                         "echo one\n\tend")
+                         r"echo\u202e one\u0000\u001b\n\tend\u200b")
         summary = bt.permit_summary({"tool_name": "mcp__demo__run", "tool_input": {"name": "a\x00\u202eb"}})
-        self.assertIn('"name":"ab"', summary)
+        self.assertIn(r'"name":"a\u0000\u202eb"', summary)
 
-    def test_sanitized_mcp_keys_do_not_hide_colliding_arguments(self):
+    def test_escaped_mcp_keys_preserve_distinct_arguments(self):
         summary = bt.permit_summary({"tool_name": "mcp__demo__run", "tool_input": {
             "action": "delete", "act\u202eion": "preview", "nested": [{"a": "first", "a\x00": "second"}]}})
-        for text in ('"action":"delete"', '"action":"preview"', '"a":"first"', '"a":"second"'):
+        for text in ('"action":"delete"', r'"act\u202eion":"preview"', '"a":"first"', r'"a\u0000":"second"'):
             self.assertIn(text, summary)
         self.assertNotIn("\u202e", summary)
-        self.assertNotIn("\\u0000", summary)
+        self.assertIn("\\u0000", summary)
+
+    def test_json_preview_distinguishes_literal_escapes(self):
+        args = {"name": "a\u200bb", "literal": r"a\u200bb"}
+        detail = bt.permit_json(args)
+        self.assertEqual(json.loads(detail), args)
+
+    def test_bash_preview_distinguishes_literal_escapes(self):
+        hidden = bt.permit_detail({"tool_name": "Bash", "tool_input": {"command": "cat a\u200bb"}})
+        literal = bt.permit_detail({"tool_name": "Bash", "tool_input": {"command": r"cat a\u200bb"}})
+        self.assertEqual(hidden, r"cat a\u200bb")
+        self.assertEqual(literal, r"cat a\\u200bb")
+
+    def test_escaping_alone_can_make_a_phone_request_deny_only(self):
+        for tool, args in (("Bash", {"command": "\u200b" * 600}),
+                           ("mcp__demo__run", {"name": "\u200b" * 600})):
+            with self.subTest(tool=tool):
+                payload = dict(self.payload, tool_name=tool, tool_input=args)
+                self.assertGreater(len(bt.permit_detail(payload)), bt.PERMIT_CHARS)
+                def tap(_):
+                    rid = self.rid()
+                    self.assertTrue(bt.read_permit(self.tid, rid)["truncated"])
+                    self.assertFalse(bt.answer(self.tid, rid, "allow"))
+                    self.assertTrue(bt.answer(self.tid, rid, "deny"))
+                with mock.patch.object(bt.time, "sleep", side_effect=tap):
+                    self.assertEqual(bt.permit(self.tid, payload)["hookSpecificOutput"]["decision"]["behavior"], "deny")
 
     def test_truncated_permit_has_marker_and_cannot_be_allowed(self):
         command = "é" * 4000 + " && dangerous-tail"

@@ -30,6 +30,15 @@ return function(t, dir)
   e[4] = nil
   t.eq(G.pickReply(e, 1500, "b1"), "first new", "first bot message after send")
   t.eq(G.pickReply(e, 5000, "b1"), nil, "nothing newer")
+  local other = { { kind = "message", role = "assistant", timestampMs = 3000,
+    text = "[buddy:other] Different request" } }
+  t.eq(G.pickReply(other, 1500, "b1"), nil, "another request's reply leaves this request waiting")
+  other[2] = { kind = "message", role = "assistant", timestampMs = 4000, text = "[buddy:b1] Correct reply" }
+  t.eq(G.pickReply(other, 1500, "b1"), other[2].text, "a later matching reply wins")
+  other[2].text = "[buddy:b1] quoting [buddy:other]"
+  t.eq(G.pickReply(other, 1500, "b1"), nil, "mixed markers are also excluded")
+  other[2].text = "Untagged progress"
+  t.eq(G.pickReply(other, 1500, "b1"), "Untagged progress", "legacy untagged fallback stays available")
 
   -- bubble text
   t.eq(G.short("Four. Also, hi!"), "Four.", "first sentence")

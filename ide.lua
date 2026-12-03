@@ -21,11 +21,23 @@ end
 
 -- "http://127.0.0.1:8750/x" -> "http", "127.0.0.1", "8750"
 local function parts(url)
-  if type(url) ~= "string" then return nil end
-  local scheme, host, port = url:match("^(https?)://(%[[^%]]+%])(:?%d*)")
-  if not scheme then scheme, host, port = url:match("^(https?)://([^/:?#]+)(:?%d*)") end
-  if not scheme then return nil end
-  return scheme:lower(), host:lower(), port
+  if type(url) ~= "string" or url:find("\\", 1, true) or url:find("[%c%s]") then return nil end
+  -- Consume the whole authority: a valid-looking prefix can hide userinfo or a bad port.
+  local scheme, authority = url:lower():match("^(https?)://([^/?#]+)")
+  if not scheme or authority:find("@", 1, true) then return nil end
+  local host, port = authority:match("^(%[[%x:]+%])(:%d+)$")
+  if not host then host = authority:match("^(%[[%x:]+%])$") end
+  if not host then host, port = authority:match("^([%w.-]+)(:%d+)$") end
+  if not host then host = authority:match("^([%w.-]+)$") end
+  if not host then return nil end
+  if host:sub(1, 1) == "[" then
+    if host ~= "[::1]" then return nil end -- the only IPv6 host this local workbench supports
+  elseif host:find("..", 1, true) or host:find("^[.-]") or host:find("[.-]$") or host:find("_", 1, true) then
+    return nil
+  end
+  local number = port and tonumber(port:sub(2)) or (scheme == "https" and 443 or 80)
+  if not number or number < 1 or number > 65535 then return nil end
+  return scheme, host, number
 end
 
 function I.isLocal(url)

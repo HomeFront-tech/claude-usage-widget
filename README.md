@@ -900,7 +900,8 @@ Leave the `grok` table out and none of this happens.
   a settings file whose hooks (`buddy-task hook`) note when it finishes a turn, asks for
   permission or ends, and the events file the buddy reads every 2 seconds. The brain's
   `task_start` and `task_send` tools only propose: nothing opens and nothing is typed in
-  until you say yes, unless it's your own words. Follow-ups go in with
+  until you say yes. Replies in a task's own Telegram topic or to its update go directly
+  to that task. Follow-ups go in with
   `tmux paste-buffer`, on Buddy's own tmux server (`tmux -L claude-buddy`).
 - `bin/buddy_sessions.py` reaches every Claude Code session running on the Mac, not only
   Buddy's: it lists them from `~/.claude/sessions`, reads the end of their transcripts in
@@ -940,6 +941,10 @@ Card shows extra usage in dollars"
 
 That bumps `VERSION`, tags `v1.2.0`, pushes, and creates the GitHub release. Its notes
 are what people see in the update dialog. Installed copies notice it within 6 hours.
+Run it from `main`; forks using another release branch can set `RELEASE_BRANCH=stable`
+(or their branch name). If publication is interrupted, rerun the same command: it
+resumes only when the existing version tag points at `HEAD` and `VERSION` matches,
+then pushes and creates the GitHub release if it is missing.
 
 The What's New window's content lives in `whatsnew/releases.json`: a title, the hero
 skin, slides and patch notes for each release. Write the coming release as the entry

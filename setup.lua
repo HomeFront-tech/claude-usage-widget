@@ -231,11 +231,16 @@ local function brainConfig(old, choice)
 end
 
 local function writeConfig(dir, new)
-  local f = assert(io.open(dir .. "/config.lua", "w"))
-  f:write("-- Written by the buddy's setup wizard (Option-click the buddy to run it again).\n",
-          "-- Safe to edit by hand; config.example.lua explains every setting.\n",
-          "return ", ser(new), "\n")
-  f:close()
+  -- Serialize before opening anything; only a complete, closed file replaces the old one.
+  local text = "-- Written by the buddy's setup wizard (Option-click the buddy to run it again).\n"
+    .. "-- Safe to edit by hand; config.example.lua explains every setting.\nreturn " .. ser(new) .. "\n"
+  local path = dir .. "/config.lua"
+  local f = assert(io.open(path .. ".tmp", "w"))
+  local written, writeError = f:write(text)
+  local closed, closeError = f:close()
+  assert(written, writeError)
+  assert(closed, closeError)
+  assert(os.rename(path .. ".tmp", path))
 end
 
 local function copy(t)
@@ -666,8 +671,11 @@ function W.open(opts)
     elseif b.type == "save" then
       local answers = b.config or {}
       local function finish()
+        local ok, why = pcall(save, opts.dir, cfg, answers)
+        if not ok then
+          return js("window.onSaveFailed", { text = "Couldn't save settings: " .. tostring(why) })
+        end
         W.saveVoice(answers.voice)
-        save(opts.dir, cfg, answers)
         close()
         W.reloadTimer = hs.timer.doAfter(0.4, hs.reload)
       end

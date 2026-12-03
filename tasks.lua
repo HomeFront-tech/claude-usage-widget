@@ -112,8 +112,7 @@ end
 function K.isYes(text) return YES[words(text)] == true end
 function K.isNo(text) return NO[words(text)] == true end
 
--- Is text their own words, out of their message `said`? A send the brain proposes then
--- needs no extra yes.
+-- Legacy text comparison only; a matching excerpt does not authorize a task send.
 function K.ownWords(text, said)
   local a = words(text)
   return a ~= "" and words(said):find(a, 1, true) ~= nil

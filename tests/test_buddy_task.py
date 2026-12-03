@@ -109,6 +109,7 @@ class TaskTest(unittest.TestCase):
         patches = [mock.patch.dict(os.environ, self.env), mock.patch.object(bt, "TASKS", self.tasks),
                    mock.patch.object(bt.agent, "AGENT", root / "agent"),
                    mock.patch.object(bt, "SESSIONS", self.sessions), mock.patch.object(bt, "PID_WAIT", 10),
+                   mock.patch.object(bt, "pid_start", return_value="Mon Jan  1 00:00:00 2024"),
                    mock.patch.object(bt, "LINK_WAIT", 5)]
         for p in patches:
             p.start()
@@ -119,7 +120,10 @@ class TaskTest(unittest.TestCase):
         for task in self.started:
             try:
                 bt.stop(task["id"])
-            except bt.TaskError:
+                # A synthetic SessionEnd may precede the fake process exiting.
+                if bt.task_pid_alive(task):
+                    os.kill(task["pid"], 15)
+            except (bt.TaskError, OSError):
                 pass
         self.tmp.cleanup()
 
@@ -250,6 +254,8 @@ class TaskTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"BUDDY_TMUX": ""}):
             task = self.start(origin="chat")
         self.assertFalse(task["tmux"])
+        self.assertTrue(task["pid_start"])
+        self.assertEqual(task["pid_start"], bt.pid_start(task["pid"]))
         self.assertNotIn("tmux", self.log.read_text())
         self.assertIn("in Buddy's chat", (self.tasks / task["id"] / "prompt.md").read_text())
         with self.assertRaises(bt.TaskError) as err:
@@ -492,6 +498,74 @@ class TaskTest(unittest.TestCase):
         self.assertEqual(self.events(reply["task"]["id"])[-1]["text"], "ok")
 
 
+class TaskIdentityTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tasks = Path(self.tmp.name)
+        patch = mock.patch.object(bt, "TASKS", self.tasks)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.tid = "job-1234"
+        self.folder = self.tasks / self.tid
+        self.folder.mkdir()
+        (self.folder / "events.jsonl").touch()
+
+    def seed(self, **fields):
+        task = dict(id=self.tid, state="working", tmux=False, pid=123, created=100)
+        task.update(fields)
+        bt.write_json(self.folder / "task.json", task)
+        return task
+
+    def test_ended_record_never_signals_or_stops_tmux(self):
+        for tmux in (False, True):
+            task = self.seed(state="ended", tmux=tmux)
+            with mock.patch.object(bt.os, "kill") as kill, mock.patch.object(bt, "tmux") as call:
+                self.assertEqual(bt.stop(self.tid), task)
+                kill.assert_not_called()
+                call.assert_not_called()
+
+    def test_reused_or_unverifiable_pid_never_receives_sigterm(self):
+        for recorded, current in (("original", "replacement"), ("original", None), (None, "replacement")):
+            with self.subTest(recorded=recorded, current=current):
+                self.seed(pid_start=recorded)
+                with mock.patch.object(bt, "pid_alive", return_value=True), \
+                        mock.patch.object(bt, "pid_start", return_value=current), \
+                        mock.patch.object(bt.os, "kill") as kill:
+                    self.assertEqual(bt.stop(self.tid)["state"], "ended")
+                    kill.assert_not_called()
+
+    def test_matching_process_and_active_legacy_record_remain_stoppable(self):
+        for fields in ({"pid_start": "original"}, {}):
+            with self.subTest(fields=fields):
+                self.seed(**fields)
+                with mock.patch.object(bt, "pid_alive", return_value=True), \
+                        mock.patch.object(bt, "pid_start", return_value="original"), \
+                        mock.patch.object(bt.os, "kill") as kill:
+                    self.assertEqual(bt.stop(self.tid)["state"], "ended")
+                    kill.assert_called_once_with(123, bt.signal.SIGTERM)
+
+    def test_identity_mismatch_also_ends_swept_bare_pid(self):
+        self.seed(pid_start="original")
+        with mock.patch.object(bt, "pid_alive", return_value=True), \
+                mock.patch.object(bt, "pid_start", return_value="replacement"), \
+                mock.patch.object(bt.os, "kill") as kill:
+            self.assertEqual(bt.sweep()[0]["state"], "ended")
+            kill.assert_not_called()
+
+    def test_pid_start_query_is_stable_and_fails_closed(self):
+        result = subprocess.CompletedProcess([], 0, "Mon Jan  1 00:00:00 2024\n")
+        with mock.patch.object(bt.subprocess, "run", return_value=result) as run:
+            self.assertEqual(bt.pid_start(123), "Mon Jan  1 00:00:00 2024")
+            self.assertEqual(run.call_args.args[0], ["/bin/ps", "-p", "123", "-o", "lstart="])
+            self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
+        for result in (subprocess.CompletedProcess([], 1, ""), subprocess.CompletedProcess([], 0, "\n")):
+            with mock.patch.object(bt.subprocess, "run", return_value=result):
+                self.assertIsNone(bt.pid_start(123))
+        with mock.patch.object(bt.subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 5)):
+            self.assertIsNone(bt.pid_start(123))
+
+
 class PermitTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -656,7 +730,7 @@ class PermitTest(unittest.TestCase):
 
     def test_summaries_are_tool_specific_and_keep_visible_commands(self):
         for tool, args, expected in (
-            ("Bash", {"command": "echo one\necho two"}, "echo one\necho two"),
+            ("Bash", {"command": "echo one\necho two"}, r"echo one\necho two"),
             ("Edit", {"file_path": "src/app.lua"}, 'Edit: {"file_path":"src/app.lua"}'),
             ("Write", {"file_path": "src/app.lua"}, 'Write: {"file_path":"src/app.lua"}'),
             ("MultiEdit", {"file_path": "src/app.lua"}, 'MultiEdit: {"file_path":"src/app.lua"}'),
