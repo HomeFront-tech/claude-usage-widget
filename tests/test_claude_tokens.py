@@ -172,26 +172,26 @@ class PaidTest(unittest.TestCase):
             billing = {"charges": [
                 {"date": "2026-03-04", "amount": 31.0, "from": "2026-03-04", "to": "2026-04-04"},
                 {"date": "2026-04-04", "amount": 30.0, "from": "2026-04-04", "to": "2026-05-04"}]}
-            self.assertAlmostEqual(cli.paid_between(billing, None, local(2026, 4, 4), local(2026, 4, 5)), 1.0)
-            self.assertAlmostEqual(cli.paid_between(billing, None, local(2026, 3, 4), local(2026, 5, 4)), 61.0)
+            self.assertAlmostEqual(cli.paid_between(billing, None, local(2026, 4, 4), local(2026, 4, 5))["paid"], 1.0)
+            self.assertAlmostEqual(cli.paid_between(billing, None, local(2026, 3, 4), local(2026, 5, 4))["paid"], 61.0)
 
     def test_paid_missing_to_is_one_month(self):
         with tz("America/New_York"):
             billing = {"charges": [{"date": "2026-03-04", "amount": 31.0}]}
-            self.assertAlmostEqual(cli.paid_between(billing, None, local(2026, 4, 3), local(2026, 4, 4)), 1.0)
-            self.assertIsNone(cli.paid_between(billing, None, local(2026, 4, 4), local(2026, 4, 5)))
+            self.assertAlmostEqual(cli.paid_between(billing, None, local(2026, 4, 3), local(2026, 4, 4))["paid"], 1.0)
+            self.assertIsNone(cli.paid_between(billing, None, local(2026, 4, 4), local(2026, 4, 5))["paid"])
 
     def test_paid_gap_uses_plan_price(self):
         with tz("America/New_York"):
-            self.assertAlmostEqual(cli.paid_between(None, 31.0, local(2026, 10, 5), local(2026, 10, 6)), 1.0)
+            self.assertAlmostEqual(cli.paid_between(None, 31.0, local(2026, 10, 5), local(2026, 10, 6))["paid"], 1.0)
 
     def test_paid_part_day(self):
         with tz("America/New_York"):
-            self.assertAlmostEqual(cli.paid_between(None, 31.0, local(2026, 10, 5, 6), local(2026, 10, 5, 12)), 0.25)
+            self.assertAlmostEqual(cli.paid_between(None, 31.0, local(2026, 10, 5, 6), local(2026, 10, 5, 12))["paid"], 0.25)
 
     def test_paid_none_when_nothing_covers(self):
-        self.assertIsNone(cli.paid_between(None, None, 0, 86400))
-        self.assertIsNone(cli.paid_between({"charges": []}, None, 0, 86400))
+        self.assertIsNone(cli.paid_between(None, None, 0, 86400)["paid"])
+        self.assertIsNone(cli.paid_between({"charges": []}, None, 0, 86400)["paid"])
 
 
 class PeriodsTest(unittest.TestCase):
@@ -208,7 +208,7 @@ class PeriodsTest(unittest.TestCase):
         self.assertAlmostEqual(p["list"]["all"]["buddy"], 0.5)
         self.assertAlmostEqual(p["list"]["session"]["value"], 8.0)  # hours starting inside the last 5
         for v in p["list"].values():
-            self.assertEqual(set(v), {"from", "value", "buddy", "paid", "spread", "rolling", "missing", "partial"})
+            self.assertEqual(set(v), {"from", "value", "buddy", "paid", "paid_currency", "spread", "rolling", "missing", "partial", "unpriced", "future_rows"})
             self.assertIsNone(v["paid"])
         self.assertTrue(p["list"]["session"]["rolling"])  # no plan session: the last 5 hours, always moving
         self.assertFalse(p["list"]["today"]["rolling"])
@@ -334,6 +334,90 @@ class HaikuLongPromptTest(unittest.TestCase):
         self.assertAlmostEqual(cli.usage_cost("claude-fable-5-1", 1_000_000, 0, 0, 0, 0), 10.0)
 
 
+class AuditPeriodsTest(unittest.TestCase):
+    def test_future_buckets_are_reported_but_excluded(self):
+        with tz("UTC"):
+            now = utc_day("2026-10-20") + 3600
+            hours = hourly(now - 3600, 1, 2)
+            hours.update(hourly(now + 86400, 1, 9))
+            buddy = hourly(now + 3600, 1, 7)
+            desktop = hourly(now + 7200, 1, 8)
+            result = cli.periods(hours, None, buddy, None, None, now, None, None, desktop)
+            self.assertEqual(result["future_rows"], 3)
+            for period in result["list"].values():
+                self.assertEqual(period["value"], 2)
+                self.assertEqual(period["buddy"], 0)
+                self.assertEqual(period["future_rows"], 3)
+
+    def test_unpriced_archive_uses_history_substitution(self):
+        archive = {"days": {"2026-09-01": {"m": {"new-model": [0, 100, 0, 0, 0, 0]}}}}
+        hours = {str(utc_day("2026-09-01")): {"m": {"new-model": [0, 10, 0, 0, 0, 0]}}}
+        records = cli.unpriced_records(hours, archive)
+        self.assertEqual(cli.unpriced_total(records), {"tokens": 100, "models": ["new-model"]})
+        self.assertEqual(cli.unpriced_total(records, utc_day("2026-09-02")), {"tokens": 0, "models": []})
+
+    def test_currency_tracks_receipt_and_fallback_days(self):
+        with tz("UTC"):
+            start, end = utc_day("2026-10-01"), utc_day("2026-10-03")
+            for currency in ("$", "US$", "USD", "CAD", "CA$", None):
+                billing = {"charges": [{"from": "2026-10-01", "to": "2026-10-02", "amount": 2}]}
+                if currency is not None:
+                    billing["currency"] = currency
+                expected = "mixed" if currency in ("CAD", "CA$") else "$"
+                for left, right, amount, label in ((start, start + 86400, 2, currency or "$"),
+                                                   (start + 86400, end, 1, "$"),
+                                                   (start, end, 3, expected)):
+                    with self.subTest(currency=currency, start=left, end=right):
+                        self.assertEqual(cli.paid_between(billing, 31, left, right),
+                                         {"paid": amount, "paid_currency": label})
+                        periods = cli.periods(hourly(left, 1, 4), None, None, billing, 31, right, None, None)
+                        self.assertEqual(periods["list"]["all"]["paid_currency"], label)
+                self.assertEqual(cli.paid_between(billing, None, start, end),
+                                 {"paid": 2, "paid_currency": currency or "$"})
+            self.assertEqual(cli.paid_between(None, None, start, end), {"paid": None, "paid_currency": "$"})
+
+
+class PriceTableTest(unittest.TestCase):
+    def test_every_model_and_dated_id(self):
+        groups = [
+            ((8, 40, .20), ["fable-5-2", "mythos-5-2"]),
+            ((10, 50, .25), ["fable-5-1", "mythos-5-1"]),
+            ((10, 50, 1), ["fable-5", "mythos-5"]),
+            ((4, 20, .20), ["opus-5-5"]),
+            ((5, 25, .50), ["opus-5", "opus-4-8", "opus-4-7", "opus-4-6", "opus-4-5"]),
+            ((15, 75, 1.50), ["opus-4-1", "opus-4"]),
+            ((2, 10, .10), ["sonnet-5-5"]), ((2, 10, .20), ["sonnet-5"]),
+            ((3, 15, .30), ["sonnet-4-6", "sonnet-4-5", "sonnet-4"]),
+            ((.10, .50, .01), ["haiku-5-5"]), ((1, 5, .10), ["haiku-4-5"]),
+        ]
+        checked = set()
+        for rates, names in groups:
+            for name in names:
+                model = "claude-" + name
+                checked.add(model)
+                for suffix in ("", "-20261001", "@20261001", "[1m]", "@20261001[1m]"):
+                    with self.subTest(model=model + suffix):
+                        self.assertEqual(cli.price_for(model + suffix), rates)
+                        self.assertAlmostEqual(cli.usage_cost(model + suffix, 0, 0, 0, 10_000, 0), rates[2] / 100)
+        self.assertEqual(checked, set(cli.PRICES))
+        for model in ("claude-opus-4-99", "claude-opus-4-10", "claude-sonnet-5-50", "new-model",
+                      "claude-sonnet-4-5@2026100", "claude-sonnet-4-5@202610010"):
+            self.assertIsNone(cli.price_for(model))
+
+    def test_saved_session_cache_estimate_and_reported_cost(self):
+        for logged_cost, expected in ((None, .008), (.005, .005), (.0065, .0065), (.008, .008)):
+            for reported in (None, 0, 4.25):
+                with self.subTest(logged_cost=logged_cost, reported=reported):
+                    usage = {"cacheCreationInputTokens": 1000}
+                    if reported is not None:
+                        usage["costUSD"] = reported
+                    cfg = {"projects": {"project": {"lastSessionId": "session1", "lastModelUsage": {MODEL: usage}}}}
+                    hours = {} if logged_cost is None else {
+                        str(int(HOUR) - 86400): {"m": {MODEL: [0, 0, 1000, 0, 1, logged_cost]}}}
+                    cli.saved_session(cfg, hours, set(), {}, {"session1": HOUR}, set())
+                    self.assertEqual(hours[HOUR]["m"][MODEL][5], expected if reported is None else reported)
+
+
 class MergeHoursTest(unittest.TestCase):
     def test_a_rescan_cannot_lose_hours_whose_logs_are_gone(self):
         old = {"100": {"m": {MODEL: [1, 2, 3, 4, 1, 0.5]}, "s": ["aaaaaaaa"]}}
@@ -454,6 +538,153 @@ class RunTest(unittest.TestCase):
 
     def state(self):
         return json.loads((self.out / "tokens-state.json").read_text())
+
+    def test_replacement_logs_and_append(self):
+        for mode in ("equal", "larger", "regrow", "append"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                log = self.logs / "s.jsonl"
+                self.write_log(log, reply("msg_1", TS, out=10))
+                self.run_cli()
+                original_size = log.stat().st_size
+                new = reply("msg_2", TS, out=20 if mode == "equal" else 200)
+                if mode in ("equal", "larger"):
+                    replacement = self.logs / "replacement.tmp"
+                    self.write_log(replacement, new)
+                    if mode == "equal":
+                        self.assertEqual(replacement.stat().st_size, original_size)
+                    else:
+                        self.assertGreater(replacement.stat().st_size, original_size)
+                    os.replace(replacement, log)
+                elif mode == "regrow":
+                    inode = log.stat().st_ino
+                    self.write_log(log, new)
+                    self.assertEqual(log.stat().st_ino, inode)
+                    self.assertGreater(log.stat().st_size, original_size)
+                else:
+                    with log.open("a") as f:
+                        f.write(json.dumps(new) + "\n")
+                self.assertEqual(self.run_cli()["new"], 1)
+                row = self.tally()["hours"][HOUR]["m"][MODEL]
+                self.assertEqual(row[1], 30 if mode == "equal" else 210)
+                self.assertEqual(row[4], 2)
+                self.assertEqual(self.run_cli()["new"], 0)
+
+    def test_replacement_replay_dedups_and_tops_up(self):
+        log = self.logs / "s.jsonl"
+        now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+        self.write_log(log, reply("msg_1", now, out=10))
+        self.run_cli()
+        replacement = self.logs / "replacement.tmp"
+        self.write_log(replacement, reply("msg_1", now, out=30), reply("msg_2", now, out=20))
+        os.replace(replacement, log)
+        self.run_cli()
+        row = next(iter(self.tally()["hours"].values()))["m"][MODEL]
+        self.assertEqual((row[1], row[4]), (50, 2))
+
+    def test_empty_scan_resets_offset_before_larger_regrowth(self):
+        log = self.logs / "s.jsonl"
+        self.write_log(log, *(reply("msg_%d" % n, TS, out=10) for n in range(3)))
+        self.assertEqual(self.run_cli()["new"], 3)
+        old_size, inode = log.stat().st_size, log.stat().st_ino
+        log.write_text("")
+        self.assertEqual(self.run_cli()["new"], 0)
+        self.assertEqual(self.state()["files"][str(log)], 0)
+        self.write_log(log, *(reply("msg_%d" % n, TS, out=10) for n in range(3, 9)))
+        self.assertEqual(log.stat().st_ino, inode)
+        self.assertGreater(log.stat().st_size, old_size)
+        self.assertEqual(self.run_cli()["new"], 6)
+        row = self.tally()["hours"][HOUR]["m"][MODEL]
+        self.assertEqual((row[1], row[4]), (90, 9))
+        self.assertEqual(self.run_cli()["new"], 0)
+
+    def test_old_offsets_gain_identity_without_replaying(self):
+        log = self.logs / "s.jsonl"
+        self.write_log(log, reply("msg_1", TS, out=10))
+        self.run_cli()
+        state = self.state()
+        state.pop("file_identities")
+        state["seen"] = []  # replay would inflate the retained tally
+        (self.out / "tokens-state.json").write_text(json.dumps(state))
+        before = self.tally()["hours"]
+        self.assertEqual(self.run_cli()["new"], 0)
+        self.assertEqual(self.tally()["hours"], before)
+        self.assertIn(str(log), self.state()["file_identities"])
+
+    def test_short_partial_log_append_does_not_change_identity(self):
+        log = self.logs / "s.jsonl"
+        log.write_text('{"type":')
+        self.run_cli()
+        with log.open("a") as f:
+            f.write('"ignored"}\n' + json.dumps(reply("msg_1", TS)) + "\n")
+        self.assertEqual(self.run_cli()["new"], 1)
+        self.assertEqual(self.run_cli()["new"], 0)
+
+    def test_corrupt_archive_preserves_bytes_and_published_history(self):
+        self.prompts_file("session1", utc_day("2026-09-01"))
+        self.run_cli("--history")
+        retained = self.tally()["archive"]
+        (self.home / ".claude" / "history.jsonl").unlink()  # sources have already been pruned
+        for invalid in ('{broken', '[]', '{"stats":[],"prompts":{}}'):
+            with self.subTest(invalid=invalid):
+                (self.out / "archive.json").write_text(invalid)
+                summary = self.run_cli("--history")
+                self.assertEqual((self.out / "archive.json").read_text(), invalid)
+                self.assertEqual(self.tally()["archive"], retained)
+                self.assertTrue(summary["archive_error"])
+                self.assertTrue(self.run_cli("--scan")["archive_error"])
+                self.assertEqual((self.out / "archive.json").read_text(), invalid)
+                self.assertEqual(self.run_cli()["archive_error"], summary["archive_error"])
+        (self.out / "archive.json").write_text('{"stats":{},"prompts":{}}')
+        self.assertIsNone(self.run_cli("--history")["archive_error"])
+
+    def test_plain_scan_keeps_imported_archive(self):
+        self.prompts_file("session1", utc_day("2026-09-01"))
+        self.run_cli("--history")
+        before = self.tally()["archive"]
+        self.run_cli()
+        self.assertEqual(self.tally()["archive"], before)
+
+    def test_state_backup_restores_dedup_and_missing_log_totals(self):
+        old = self.logs / "old.jsonl"
+        self.write_log(old, reply("msg_1", TS, out=100))
+        self.run_cli()
+        previous = self.state()
+        self.run_cli()
+        backup = self.out / "tokens-state.json.bak"
+        self.assertEqual(json.loads(backup.read_text()), previous)
+        old.unlink()
+        for invalid in ('{broken', '[]', '{"files":[],"seen":[]}',
+                        '{"files":{},"seen":[],"tally":{"hours":[]}}'):
+            with self.subTest(invalid=invalid):
+                # Restore the same known checkpoint for each recovery case.
+                backup.write_text(json.dumps(previous))
+                (self.out / "tokens-state.json").write_text(invalid)
+                self.write_log(self.logs / "new.jsonl", reply("msg_2", TS, out=50))
+                self.run_cli()
+                self.assertEqual(self.tally()["hours"][HOUR]["m"][MODEL][1], 150)
+                self.assertEqual(json.loads(backup.read_text()), previous)
+                self.write_log(old, reply("msg_1", TS, out=100))
+                self.run_cli()
+                self.assertEqual(self.tally()["hours"][HOUR]["m"][MODEL][1], 150)
+                old.unlink()
+
+    def test_unpriced_summary_combines_all_sources(self):
+        now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+        self.write_log(self.logs / "s.jsonl", reply("msg_1", now, model="future-model", out=10))
+        cowork = (self.home / "Library" / "Application Support" / "Claude" / "local-agent-mode-sessions" /
+                  "org" / "user" / "local_1" / ".claude" / "projects" / "s.jsonl")
+        self.write_log(cowork, reply("msg_2", now, model="future-model", out=20))
+        agent = self.home / "agent"
+        self.env["BUDDY_AGENT_DIR"] = str(agent)
+        self.write_log(agent / "usage.jsonl",
+                       {"kind": "chat", "at": now, "models": {"unknown": [3, 4, 0, 0, 0]}},
+                       {"kind": "chat", "at": now, "models": {"ollama:local": [90, 90, 0, 0, 0]}})
+        summary = self.run_cli()
+        expected = {"tokens": 49, "models": ["future-model", "unknown"]}
+        self.assertEqual(self.tally()["unpriced"], expected)
+        self.assertEqual(summary["unpriced"], expected)
+        self.assertEqual(summary["periods"]["list"]["today"]["unpriced"], expected)
 
     def test_a_crash_between_checkpoint_and_ui_save_does_not_double_count(self):
         log = self.logs / "s.jsonl"

@@ -219,6 +219,13 @@ class BuddyAgentTest(unittest.TestCase):
         usage = json.loads((self.agent / "usage.jsonl").read_text().splitlines()[-1])
         self.assertEqual(usage["models"], {})
 
+    def test_aggregate_usage_resolves_only_concrete_models(self):
+        for model, expected in ((None, "unknown"), ("opus", "unknown"), ("claude-opus-5-5", "claude-opus-5-5")):
+            result = {"model": model, "modelUsage": {}, "usage": {"input_tokens": 100, "output_tokens": 200,
+                      "cache_creation_input_tokens": 10, "cache_creation": {"ephemeral_1h_input_tokens": 4}}}
+            self.assertEqual(CLI_MODULE.models_from(result), {expected: [100, 200, 10, 0, 4]})
+        self.assertEqual(CLI_MODULE.models_from({"usage": {}}), {})
+
     def test_models_from_apportions_one_hour_writes(self):
         result = {"usage": {"cache_creation_input_tokens": 10,
                             "cache_creation": {"ephemeral_1h_input_tokens": 5}},
@@ -314,6 +321,13 @@ class BuddyAgentTest(unittest.TestCase):
         self.assertEqual(usage["output_tokens"], 3)
         self.assertEqual(usage["cache_read_input_tokens"], 456)
         self.assertEqual(usage["cache_creation_input_tokens"], 78)
+        self.assertEqual(usage["models"], {"unknown": [12, 3, 78, 456, 0]})
+        tokens = importlib.machinery.SourceFileLoader("aggregate_tokens", str(ROOT / "bin" / "claude-tokens")).load_module()
+        hours = {}
+        self.assertTrue(tokens.tally_buddy(usage, hours))
+        hour = next(iter(hours.values()))
+        self.assertEqual(hour["n"], 1)
+        self.assertEqual(sum(hour["m"]["unknown"][:4]), 549)
 
     def test_prompt_with_quotes_and_newlines(self):
         prompt = '\"; $(x)\n'

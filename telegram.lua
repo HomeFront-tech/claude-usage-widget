@@ -39,10 +39,16 @@ local voiceSerial = 0
 
 local function now() return hs.timer.secondsSinceEpoch() end
 
-local function resetSends()
+local function resetSends(failPending)
   sendGen = sendGen + 1
   if T.sendTimer then T.sendTimer:stop(); T.sendTimer = nil end
+  local pending = sendQueue
   sendQueue, sending = {}, false
+  if failPending then
+    for _, item in ipairs(pending) do
+      if item.done then pcall(item.done, false, {}) end
+    end
+  end
 end
 
 function T.validToken(s) return type(s) == "string" and s:match("^%d+:[%w_%-]+$") ~= nil end
@@ -50,6 +56,7 @@ function T.botId(tok) return (tok or ""):match("^(%d+):") end
 
 -- One Bot API call: done(result), or done(nil, why, status, retryAfter).
 local function call(tok, method, params, done)
+  local requestGen = gen
   local body = params and hs.json.encode(params) or nil
   T.http(T.api .. "/bot" .. tok .. "/" .. method, body and "POST" or "GET", body,
     body and { ["Content-Type"] = "application/json" } or {}, function(status, resp)
@@ -57,7 +64,16 @@ local function call(tok, method, params, done)
       if ok and type(d) == "table" and d.ok then return done(d.result) end
       local retry = ok and type(d) == "table" and type(d.parameters) == "table"
         and tonumber(d.parameters.retry_after) or nil
-      done(nil, ok and type(d) == "table" and d.description or ("HTTP " .. tostring(status)), status, retry)
+      local why = ok and type(d) == "table" and d.description or ("HTTP " .. tostring(status))
+      if (status == 401 or status == 404) and tok == token and requestGen == gen then
+        -- Revocation invalidates every queued send and the task phone-hook eligibility.
+        local trouble = onTrouble
+        T.stop(true)
+        lastError = why
+        print("ClaudeBuddy telegram: " .. tostring(why))
+        if trouble then trouble("token") end
+      end
+      done(nil, why, status, retry)
     end)
 end
 
@@ -220,12 +236,6 @@ local function poll(g)
       return poll(g)
     end
     lastError = why
-    if status == 401 or status == 404 then -- the token was revoked or the bot deleted
-      gen = gen + 1
-      print("ClaudeBuddy telegram: " .. tostring(why))
-      if onTrouble then onTrouble("token") end
-      return
-    end
     -- 409: something else is polling this bot (another Mac, or a webhook)
     backoff = status == 409 and 30 or math.min(60, backoff > 0 and backoff * 2 or 2)
     T.retryTimer = hs.timer.doAfter(backoff, function() poll(g) end)
@@ -292,13 +302,13 @@ function T.running() return token ~= nil and chatId ~= nil end
 function T.currentBot() return T.botId(token) end
 
 -- Stop everything: polling, pairing, the typing dots and the wake watcher.
-function T.stop()
+function T.stop(failPending)
   gen = gen + 1
-  resetSends()
+  token, chatId, onMessage, onTrouble = nil, nil, nil, nil
+  resetSends(failPending)
   for _, k in ipairs({ "retryTimer", "keyTimer", "typingTimer", "pairTimer", "wakeWatcher", "sendTimer" }) do
     if T[k] then T[k]:stop(); T[k] = nil end
   end
-  token, chatId, onMessage, onTrouble = nil, nil, nil, nil
 end
 
 -- Send text to the paired chat, piece by piece in order; done(ok, ids) after the last one,

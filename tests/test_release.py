@@ -28,11 +28,19 @@ class Release(unittest.TestCase):
         base = Path(self.tmp.name)
         self.origin, self.work, fake = base / "origin.git", base / "work", base / "bin"
         self.gh_log = base / "gh.log"
+        self.gh_release = base / "gh.release"
+        self.gh_fail = base / "gh.fail"
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null",
                         PATH=f"{fake}:{os.environ['PATH']}")
+        self.env.pop("RELEASE_BRANCH", None)
         fake.mkdir()
         gh = fake / "gh"
-        gh.write_text(f'#!/bin/sh\necho "$@" >> "{self.gh_log}"\n')
+        gh.write_text(f'''#!/bin/sh
+echo "$@" >> "{self.gh_log}"
+if [ "$2" = view ]; then test -f "{self.gh_release}"; exit $?; fi
+if [ -f "{self.gh_fail}" ]; then exit 1; fi
+touch "{self.gh_release}"
+''')
         gh.chmod(0o755)
         self.git("init", "-q", "--bare", str(self.origin), cwd=base)
         self.git("init", "-q", "-b", "main", str(self.work), cwd=base)
@@ -116,6 +124,153 @@ class Release(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual(self.git("show", "HEAD:VERSION").strip(), "1.6.1")
         self.assertIn("v1.6.1", self.tags())
+
+    def test_feature_branch_refuses_before_changes(self):
+        start = self.commit_all([entry("next")])
+        self.git("checkout", "-q", "-b", "feature")
+        before = (self.work / "whatsnew" / "releases.json").read_bytes()
+        out = self.release("1.7.0")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("Release from main", out.stderr)
+        self.assertEqual((self.work / "VERSION").read_text(), "1.6.0\n")
+        self.assertEqual((self.work / "whatsnew" / "releases.json").read_bytes(), before)
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), start)
+        self.assertEqual(self.git("tag"), "")
+        self.assertEqual(self.tags(), [])
+        self.assertFalse(self.gh_log.exists())
+
+    def test_detached_head_refuses(self):
+        start = self.commit_all()
+        self.git("checkout", "-q", "--detach")
+        out = self.release("1.7.0")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("detached HEAD", out.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), start)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("tag"), "")
+        self.assertFalse(self.gh_log.exists())
+
+    def test_explicit_release_branch_override(self):
+        start = self.commit_all()
+        self.git("checkout", "-q", "-b", "stable")
+        # An identically named tag must not make the branch push ambiguous.
+        self.git("tag", "stable")
+        self.env["RELEASE_BRANCH"] = "stable"
+        out = self.release("1.7.0")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(self.git("rev-parse", "refs/heads/main", cwd=self.origin).strip(), start)
+        self.assertEqual(self.git("rev-parse", "refs/heads/stable", cwd=self.origin),
+                         self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.tags(), ["v1.7.0"])
+
+    def test_resume_after_github_failure_without_another_commit(self):
+        self.commit_all([entry("next")])
+        self.gh_fail.touch()
+        first = self.release("1.7.0")
+        self.assertNotEqual(first.returncode, 0)
+        head = self.git("rev-parse", "HEAD")
+        tag = self.git("rev-parse", "refs/tags/v1.7.0")
+        self.gh_fail.unlink()
+        out = self.release("1.7.0")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.git("rev-parse", "refs/tags/v1.7.0"), tag)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertTrue(self.gh_release.exists())
+        self.assertIn("release view v1.7.0", self.gh_log.read_text())
+
+    def test_resume_after_local_push_failure(self):
+        self.commit_all([entry("next")])
+        hook = self.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertNotEqual(self.release("1.7.0").returncode, 0)
+        self.assertFalse(self.gh_log.exists())
+        head = self.git("rev-parse", "HEAD")
+        hook.unlink()
+        out = self.release("1.7.0")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.git("rev-parse", "refs/heads/main", cwd=self.origin), head)
+        self.assertIn("v1.7.0", self.tags())
+        self.assertEqual(self.gh_log.read_text().count("release create"), 1)
+
+    def test_branch_rejection_publishes_nothing_and_version_can_be_retried(self):
+        start = self.commit_all([entry("next")])
+        current = self.work.parent / "current"
+        self.git("clone", "-q", "--branch", "main", str(self.origin), str(current))
+        for key, value in (("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")):
+            self.git("config", key, value, cwd=current)
+        (current / "change.txt").write_text("Another change\n")
+        self.git("add", "change.txt", cwd=current)
+        self.git("commit", "-q", "-m", "Advance main", cwd=current)
+        self.git("push", "-q", "origin", "main", cwd=current)
+        before = self.git("show-ref", cwd=self.origin)
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), start)
+
+        out = self.release("1.7.0")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(self.git("show-ref", cwd=self.origin), before)
+        self.assertEqual(self.tags(), [])
+        self.assertFalse(self.gh_log.exists())
+
+        # Retry from the up-to-date checkout; no stray remote tag blocks this version.
+        self.work = current
+        out = self.release("1.7.0")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("rev-parse", "refs/heads/main", cwd=self.origin), head)
+        self.assertEqual(self.git("rev-parse", "refs/tags/v1.7.0^{commit}", cwd=self.origin), head)
+        self.assertEqual(self.gh_log.read_text().count("release create"), 1)
+
+    def test_resume_skips_existing_github_release(self):
+        self.commit_all()
+        self.assertEqual(self.release("1.7.0").returncode, 0)
+        head = self.git("rev-parse", "HEAD")
+        out = self.release("1.7.0")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.gh_log.read_text().count("release create"), 1)
+        self.assertIn("Released v1.7.0.", out.stdout)
+
+    def test_resume_refuses_tag_at_different_commit(self):
+        start = self.commit_all()
+        self.git("tag", "v1.7.0")
+        (self.work / "VERSION").write_text("1.7.0\n")
+        self.git("add", "VERSION")
+        self.git("commit", "-q", "-m", "Version change")
+        head = self.git("rev-parse", "HEAD")
+        out = self.release("1.7.0")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.git("rev-parse", "refs/tags/v1.7.0").strip(), start)
+        self.assertEqual(self.tags(), [])
+        self.assertFalse(self.gh_log.exists())
+
+    def test_resume_refuses_different_version(self):
+        start = self.commit_all()
+        self.git("tag", "-a", "v1.7.0", "-m", "v1.7.0")
+        out = self.release("1.7.0")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), start)
+        self.assertEqual((self.work / "VERSION").read_text(), "1.6.0\n")
+        self.assertEqual(self.tags(), [])
+        self.assertFalse(self.gh_log.exists())
+
+    def test_resume_refuses_mismatching_remote_tag(self):
+        self.commit_all()
+        self.git("tag", "v1.7.0")
+        self.git("push", "-q", "origin", "refs/tags/v1.7.0")
+        self.git("tag", "-d", "v1.7.0")
+        self.gh_fail.touch()
+        self.assertNotEqual(self.release("1.7.0").returncode, 0)
+        head = self.git("rev-parse", "HEAD")
+        remote_tag = self.git("rev-parse", "refs/tags/v1.7.0", cwd=self.origin)
+        out = self.release("1.7.0")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.git("rev-parse", "refs/tags/v1.7.0", cwd=self.origin), remote_tag)
+        self.assertFalse(self.gh_log.exists())
 
 
 if __name__ == "__main__":

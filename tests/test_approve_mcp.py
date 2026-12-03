@@ -4,6 +4,7 @@ Run: /usr/bin/python3 -m unittest tests.test_approve_mcp -v
 """
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -88,6 +89,18 @@ class ApproveServerTest(unittest.TestCase):
         self.assertEqual(out["behavior"], "allow")
         self.assertEqual(out["updatedInput"], {"command": "ls ~/tmp"})
 
+    def test_allowed_input_is_exactly_the_previewed_mutation(self):
+        args = {"file_path": "exam\u200bple.txt", "old_string": "before", "new_string": "after",
+                "replace_all": True, "extra": {"option\u202e": "value\x00"}}
+        self.start()
+        self.answer_with("allow")
+        out = self.approve("Edit", args)
+        req = json.loads(next((self.state / "approvals").glob("*.req.json")).read_text())
+        self.assertEqual(json.loads(req["detail"]), args)
+        self.assertEqual(out["updatedInput"], args)
+        self.assertIn(r"\u200b", req["detail"])
+        self.assertNotIn("\u200b", req["detail"])
+
     def test_deny_when_owner_denies(self):
         self.start()
         self.answer_with("deny")
@@ -141,6 +154,44 @@ class ApproveServerTest(unittest.TestCase):
         self.assertEqual(req["detail"], command)
         self.assertEqual(req["tool"], "Bash")
         self.assertEqual(req["run"], "run1")
+
+
+class ApprovalDetailTest(unittest.TestCase):
+    def setUp(self):
+        self.detail = runpy.run_path(SERVER)["detail_of"]
+
+    def test_edit_and_notebook_scope_fields_remain_distinct(self):
+        cases = (("Edit", {"file_path": "a", "old_string": "x", "new_string": "y"},
+                  "replace_all", (False, True)),
+                 ("NotebookEdit", {"notebook_path": "a", "new_source": "code"},
+                  "cell_id", ("one", "two")),
+                 ("NotebookEdit", {"notebook_path": "a", "new_source": "code"},
+                  "edit_mode", ("replace", "delete")))
+        for tool, base, field, values in cases:
+            with self.subTest(tool=tool, field=field):
+                previews = []
+                for value in values:
+                    args = dict(base, **{field: value})
+                    detail = self.detail(tool, args)
+                    self.assertEqual(json.loads(detail), args)
+                    previews.append(detail)
+                self.assertNotEqual(*previews)
+
+    def test_hidden_characters_are_visible_in_commands_and_mcp_keys(self):
+        command = "cat exam\u200bple\x00\u202e\n\t\u2028\u2029.txt"
+        detail = self.detail("Bash", {"command": command})
+        for escape in (r"\u200b", r"\u0000", r"\u202e", r"\n", r"\t", r"\u2028", r"\u2029"):
+            self.assertIn(escape, detail)
+        args = {"name": "a", "na\u200bme": "b", "literal": r"na\u200bme"}
+        self.assertEqual(json.loads(self.detail("mcp__demo__run", args)), args)
+
+    def test_bash_extra_arguments_are_not_hidden(self):
+        args = {"command": "echo hello", "timeout": 1200, "description": "greet"}
+        self.assertEqual(json.loads(self.detail("Bash", args)), args)
+
+    def test_bash_literal_escapes_remain_distinct(self):
+        self.assertEqual(self.detail("Bash", {"command": "cat a\u200bb"}), r"cat a\u200bb")
+        self.assertEqual(self.detail("Bash", {"command": r"cat a\u200bb"}), r"cat a\\u200bb")
 
 
 if __name__ == "__main__":

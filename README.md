@@ -47,8 +47,8 @@ their own permissions, apart from whatever else you run in Hammerspoon (see
 **The usage chart** opens when you click the card. **Tokens** and **Plan limits** come in
 **1D / 5D / 1M / ALL** ranges with a hover readout; **History** shows your whole account.
 
-**Tokens** reads the session logs Claude Code already keeps on your Mac, so it shows
-your history from day one (as far back as Claude Code has kept logs, about 30 days):
+**Tokens** combines Claude Code and Cowork logs with available archived daily totals,
+keeping logged hours and adding only the unlogged remainder of a larger daily total:
 
 ![Tokens chart](docs/tokens.png)
 
@@ -56,7 +56,18 @@ your history from day one (as far back as Claude Code has kept logs, about 30 da
   **Output**, **API value** and **Replies** stacked by model
 - Totals for the range: input, output, cache write and read, replies, sessions, the
   busiest hour or day, and the change from the previous period
-- A table by model: replies, every token type, share, and API value
+- **Today**, **7 days**, **This month**, **30 days**, and **All recorded** totals select
+  matching chart windows. Calendar boundaries use local time; archive remainders sit at
+  noon UTC with estimated type splits (≈). Windows cutting those UTC days are partial
+  (≥), since the remainder’s true hours are unknown. Logged replies and sessions remain
+  at their recorded hours; History keeps its existing monthly allocation
+- **Cache reads: shown / hidden** excludes reads from token figures while keeping their
+  API value. The window and toggle are remembered
+- **Cache hit** and **Blended rate** (US$ per million tokens, including cache reads),
+  with equal-length previous-window changes only with complete Claude Code coverage
+- A table by model sorts and calculates shares by the selected metric
+- **Copy** at the right of the Tokens and History legends copies unrounded tab-separated values,
+  ISO window dates, units and coverage flags to the clipboard
 - **API value** is what those tokens would cost at Anthropic's API list prices. It's a
   sense of scale; a Pro or Max plan doesn't charge per token
 
@@ -130,16 +141,24 @@ your Anthropic receipt emails (`from`/`to` are the billing period on the receipt
 ```
 
 **API value.** The card's API value line is what your Claude Code use would cost at Anthropic's API list
-prices, for the period you pick. Click it for Session (your plan's 5-hour window), Today, Week
+prices, for the period you pick. Click it for Session (when your plan reports a 5-hour limit), Today, Week
 (your plan's week), Month, Year to date or All time. It counts the same numbers as the chart's
 History tab, plus Buddy's own Claude use where the card tracks it (the same menu can leave
 that out). Only Claude Code counts: chats in the Claude app or on claude.ai leave no logs on
-your Mac.
+your Mac. If the session limit disappears, a selected Session falls back to Today.
+Missing or partial days mark the value and multiple with ≥, with both coverage counts shown.
+Token totals have their own freshness mark after three refresh intervals (at least 15 minutes) or a failed scan; plan checks do
+not refresh that clock. A scan taking more than two minutes is stopped so the next can run.
+Stale menu-bar percentages say “old”; their tooltip includes the age and any check error.
+After at least 24 hours between checks, a quiet notice explains the gap for that day.
 
 Under it, "6.4× your plan" compares that with what you paid for the same days: your
 `billing.json` receipts where you have them, otherwise the plan price you picked in the setup
-wizard (`plan_price` in `config.lua`, US dollars a month). Without either, that line stays
-hidden.
+wizard (`plan_price` in `config.lua`, US dollars a month). A declared non-US billing currency
+shows the original paid amount instead of a multiple; no currency conversion is applied.
+Periods mixing non-US receipts with US-dollar plan-price days show neither a paid amount nor a multiple.
+Older summaries without a currency keep their existing multiple. Without a paid amount,
+that line stays hidden.
 
 Below that sits a fun comparison, like "🍕 That's 71 large pepperoni pizzas". It stays put
 until the dollars have moved by about as much as that period usually varies, then Buddy's
@@ -481,7 +500,8 @@ You can still answer in its Mac window or the Claude app. After about nine and a
 minutes the buttons expire and the normal prompt stays available. A tap first says
 “Passing it on…”; “Allowed” or “Denied” appears when the session receives the decision.
 Replies to the task wait while any permission question is open. Commands and tool
-arguments are shown up to about 3,500 characters, with a count of anything left out.
+arguments are shown in full, with argument keys sorted and hidden characters escaped,
+up to about 3,500 rendered characters, with a count of anything left out.
 A request that doesn't fit only offers **Deny**; read and answer it on the Mac.
 Questions that ask you to choose an answer or leave plan mode stay on the Mac too.
 New sessions with phone approvals block the built-in file tools from reading or changing
@@ -848,7 +868,7 @@ Leave the `grok` table out and none of this happens.
   `providers.lua` lists the AIs and the rules they share, and `usage_poll.lua` runs each
   one on its own timer.
 - Each check is appended to `~/Library/Application Support/claude-usage-widget/history.jsonl`
-  (time and percentages only). The chart reads the last 90 days; older checks move to
+  (time, percentages, plan name and extra-usage dollars). The chart reads the last 90 days; older checks move to
   `history-old.jsonl` and are kept.
 - `bin/claude-tokens` reads Claude Code's logs (`~/.claude*/projects/**/*.jsonl`) and
   keeps only numbers: each reply's time, model, token counts and session. It never
@@ -900,7 +920,8 @@ Leave the `grok` table out and none of this happens.
   a settings file whose hooks (`buddy-task hook`) note when it finishes a turn, asks for
   permission or ends, and the events file the buddy reads every 2 seconds. The brain's
   `task_start` and `task_send` tools only propose: nothing opens and nothing is typed in
-  until you say yes, unless it's your own words. Follow-ups go in with
+  until you say yes. Replies in a task's own Telegram topic or to its update go directly
+  to that task. Follow-ups go in with
   `tmux paste-buffer`, on Buddy's own tmux server (`tmux -L claude-buddy`).
 - `bin/buddy_sessions.py` reaches every Claude Code session running on the Mac, not only
   Buddy's: it lists them from `~/.claude/sessions`, reads the end of their transcripts in
@@ -940,6 +961,10 @@ Card shows extra usage in dollars"
 
 That bumps `VERSION`, tags `v1.2.0`, pushes, and creates the GitHub release. Its notes
 are what people see in the update dialog. Installed copies notice it within 6 hours.
+Run it from `main`; forks using another release branch can set `RELEASE_BRANCH=stable`
+(or their branch name). If publication is interrupted, rerun the same command: it
+resumes only when the existing version tag points at `HEAD` and `VERSION` matches,
+then pushes and creates the GitHub release if it is missing.
 
 The What's New window's content lives in `whatsnew/releases.json`: a title, the hero
 skin, slides and patch notes for each release. Write the coming release as the entry

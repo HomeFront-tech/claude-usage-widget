@@ -129,16 +129,19 @@ function Sel.get(done)
     local okCount, count = pcall(pb.count)
     if not okCount then return finish(nil, "nothing") end
     if not pcall(Sel.press) then return finish(nil, "access") end
-    local waited, seen = 0, false
+    local waited, seen = 0, nil
     Sel.timer = hs.timer.doEvery(Sel.STEP, function()
       waited = waited + Sel.STEP
       if seen then -- one step after the clipboard changed: the app has finished writing it
+        local okNow, current = pcall(pb.count)
+        -- A second copy belongs to the user: neither read it nor restore over it.
+        if not okNow or current ~= seen then return finish(nil, "nothing") end
         local okText, got = pcall(pb.text)
         if okSave then pcall(pb.restore, saved) end
         return finish(okText and type(got) == "string" and got or nil, "nothing")
       end
       local okNow, current = pcall(pb.count)
-      if okNow and current ~= count then seen = true
+      if okNow and current ~= count then seen = current
       elseif waited >= Sel.WAIT then finish(nil, Sel.trusted() and "nothing" or "access") end
     end)
   end

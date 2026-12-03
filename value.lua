@@ -37,7 +37,18 @@ end
 
 function V.multiple(p, figure)
   if type(p.paid) ~= "number" or p.paid <= 0 then return nil end
+  -- API value is in US dollars; old summaries did not declare a billing currency.
+  local currency = p.paid_currency
+  if currency ~= nil and currency ~= "$" and currency ~= "US$" and currency ~= "USD" then return nil end
   return string.format("%.1f× your plan", figure / p.paid)
+end
+
+function V.paid(p)
+  if p.paid_currency == "mixed" then return nil end -- unlike currencies cannot be summed honestly
+  if type(p.paid) ~= "number" or p.paid < 0 then return nil end
+  local currency = p.paid_currency == nil and "$" or p.paid_currency
+  if type(currency) ~= "string" or currency == "" then currency = "?" end
+  return "paid " .. currency .. V.money(p.paid):sub(2)
 end
 
 -- How far the dollars must move before a new comparison: how much such periods usually

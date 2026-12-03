@@ -149,7 +149,7 @@ end
 -- Reactions use the same freshness window as the card, and never an expired limit.
 function M.usageFresh(res, limit, now)
   now = now or os.time()
-  if type(res) ~= "table" or type(res.fetched_at) ~= "number" or isStale(res.fetched_at, now) then return false end
+  if type(res) ~= "table" or res.error or type(res.fetched_at) ~= "number" or isStale(res.fetched_at, now) then return false end
   return not limit or (type(limit.resets_at) == "number" and limit.resets_at > now)
 end
 
@@ -159,45 +159,120 @@ local function barColor(pct, severity)
   return LEVEL_COLOR[P.level(pct, severity, S)]
 end
 
--- Move history lines older than KEEP_DAYS to the old file, which keeps the chart quick
--- without losing them, and drop any half-written line.
-local function pruneHistory(hist, old, now)
-  hist, old, now = hist or HIST, old or HIST_OLD, now or os.time()
-  hs.fs.mkdir(HIST_DIR)
-  local f = io.open(hist)
-  if not f then return end
-  local kept, aged, total = {}, {}, 0
-  for line in f:lines() do
-    total = total + 1
-    local t = tonumber(line:match('"t":%s*(%d+)'))
-    if t and line:match("}%s*$") then
-      local list = t >= now - KEEP_DAYS * 86400 and kept or aged
-      list[#list + 1] = line
-    end
-  end
-  f:close()
-  if #aged > 0 then
-    local out = io.open(old, "a")
-    if not out then return end -- leave them where they are rather than lose them
-    out:write(table.concat(aged, "\n"), "\n"); out:close()
-  end
-  if #kept < total then
-    local out = io.open(hist, "w")
-    if out then out:write(table.concat(kept, "\n"), #kept > 0 and "\n" or ""); out:close() end
-  end
+-- Decode each row independently: a torn tail must not hide the remaining history.
+local function historyPoint(line)
+  local ok, p = pcall(hs.json.decode, line)
+  return ok and type(p) == "table" and type(p.t) == "number" and p.t == p.t and p or nil
 end
 
--- Save one check to the history file. Returns the point.
-local function record(res)
-  local v, r = {}, {}
-  for _, l in ipairs(res.limits or {}) do
-    v[l.label], r[l.label] = l.pct, l.resets_at
+-- Startup shares these parsed rows between the gap notice and archival pass.
+local function readHistory(hist)
+  local f, err, code = io.open(hist)
+  if not f then return nil, err, code end
+  local content, readErr = f:read("a")
+  local closed, closeErr = f:close()
+  if not content or not closed then return nil, readErr or closeErr end
+  local history = { rows = {}, total = 0 }
+  for line in content:gmatch("[^\n]+") do
+    history.total = history.total + 1
+    local p = historyPoint(line)
+    if p then
+      history.rows[#history.rows + 1] = { line = line, t = p.t }
+      if not history.newest or p.t > history.newest then history.newest = p.t end
+    end
   end
+  return history
+end
+
+local function writeLines(path, mode, text)
+  local f, err = io.open(path, mode)
+  if not f then return nil, err end
+  local wrote, writeErr = f:write(text)
+  local closed, closeErr = f:close()
+  if not wrote or not closed then return nil, writeErr or closeErr end
+  return true
+end
+
+-- Archive by timestamp before replacing the live file atomically. Retrying after a failed
+-- write/rename cannot duplicate complete archived rows or truncate the recent checks.
+local function pruneHistory(hist, old, now, history)
+  hist, old, now = hist or HIST, old or HIST_OLD, now or os.time()
+  local f, err, code, readErr, closed, closeErr
+  if not history then history, err, code = readHistory(hist) end
+  if not history then return code == 2, err end
+  local kept, aged = {}, {}
+  for _, p in ipairs(history.rows) do
+    local list = p.t >= now - KEEP_DAYS * 86400 and kept or aged
+    list[#list + 1] = p
+  end
+  if #kept == history.total then return true end
+  local seen, archived = {}, ""
+  f, err, code = io.open(old)
+  if f then
+    archived, readErr = f:read("a")
+    closed, closeErr = f:close()
+    if not archived or not closed then return nil, readErr or closeErr end
+    for line in archived:gmatch("[^\n]+") do
+      -- A torn timestamp-only tail is not an archived check yet.
+      local t = line:match("^%s*{.*}%s*$") and tonumber(line:match('"t":%s*(%d+)'))
+      if t then seen[t] = true end
+    end
+  elseif code ~= 2 then return nil, err end
+  local lines = {}
+  for _, p in ipairs(aged) do
+    if not seen[p.t] then lines[#lines + 1], seen[p.t] = p.line, true end
+  end
+  local recent = {}
+  for _, p in ipairs(kept) do recent[#recent + 1] = p.line end
+  local tmp = hist .. ".tmp"
+  local ok
+  ok, err = writeLines(tmp, "w", table.concat(recent, "\n") .. (#recent > 0 and "\n" or ""))
+  if not ok then return nil, err end
+  if #lines > 0 then
+    -- A torn archive tail needs a boundary before the next complete JSON row.
+    local boundary = archived ~= "" and archived:sub(-1) ~= "\n" and "\n" or ""
+    ok, err = writeLines(old, "a", boundary .. table.concat(lines, "\n") .. "\n")
+    if not ok then return nil, err end
+  end
+  return os.rename(tmp, hist)
+end
+
+-- Additive fields keep old readers working: plan and extra-usage dollars, when reported.
+local function historyRow(res)
+  local v, r = {}, {}
+  for _, l in ipairs(res.limits or {}) do v[l.label], r[l.label] = l.pct, l.resets_at end
   local p = { t = res.fetched_at or os.time(), v = v, r = r }
-  local f = io.open(HIST, "a")
-  if f then f:write(hs.json.encode(p), "\n"); f:close() end
+  if type(res.plan) == "string" and res.plan ~= "" then p.p = res.plan end
+  for _, credit in ipairs(res.credits or {}) do
+    if credit.label == "Extra usage" and type(credit.used) == "number" then p.x = credit.used; break end
+  end
   return p
 end
+
+local function record(res)
+  local p = historyRow(res)
+  local ok, err = writeLines(HIST, "a", hs.json.encode(p) .. "\n")
+  if not ok then print("ClaudeUsage history: " .. tostring(err)) end
+  return p
+end
+
+-- Check before the first poll overwrites the evidence of time away.
+function M.historyGap(hist, now, history)
+  now = now or os.time()
+  history = history or readHistory(hist or HIST)
+  local newest = history and history.newest
+  if newest and now - newest >= P.GAP_SECONDS then return { from = newest, to = now } end
+end
+
+function M.prepareHistory(hist, old, now)
+  hist, now = hist or HIST, now or os.time()
+  local history, err, code = readHistory(hist)
+  if not history then return nil, code == 2, err end
+  local gap = M.historyGap(hist, now, history)
+  local ok, pruneErr = pruneHistory(hist, old, now, history)
+  return gap, ok, pruneErr
+end
+local GAP_KEY = "claudeUsageWidget.historyGap"
 
 -- The last 24 hours of Claude Code tokens as hourly bars (this hour brightest). Returns the next y.
 local function strip(els, y)
@@ -259,7 +334,25 @@ local function setting(key, default)
   if v == nil then return default end
   return v
 end
-local function selected() return setting(PERIOD_KEY, "month") end
+local function hasSession(usage)
+  for _, l in ipairs(usage and usage.limits or {}) do
+    if l.label == "Current session" and type(l.pct) == "number" then return true end
+  end
+  return false
+end
+
+local function selected()
+  local key = setting(PERIOD_KEY, "month")
+  return key == "session" and not M.demoPeriods and not hasSession(data) and "today" or key
+end
+
+function M.valuePeriods()
+  local periods = {}
+  for _, p in ipairs(Value.PERIODS) do
+    if p.key ~= "session" or M.demoPeriods or hasSession(data) then periods[#periods + 1] = p end
+  end
+  return periods
+end
 local function includeBuddy() return setting(BUDDY_KEY, true) end
 local function shortDay(ts) return (os.date("%b %d", ts):gsub(" 0", " ")) end
 
@@ -293,21 +386,27 @@ local function valueLines(periods, key, withBuddy, comparisons, importHistory)
   local p = type(periods) == "table" and type(periods.list) == "table" and periods.list[key]
   if type(p) ~= "table" then return nil end
   local figure = Value.figure(p, withBuddy)
-  local multiple = Value.multiple(p, figure)
+  local missing, partial = tonumber(p.missing) or 0, tonumber(p.partial) or 0
+  local floor = missing > 0 or partial > 0
+  local ratio = Value.multiple(p, figure)
+  local multiple = ratio and ((floor and "≥" or "") .. ratio)
+  if not multiple and p.paid_currency ~= nil and p.paid_currency ~= "$"
+      and p.paid_currency ~= "US$" and p.paid_currency ~= "USD" then multiple = Value.paid(p) end
   if not importHistory and (key == "ytd" or key == "all") and periods.first and periods.first > (p.from or 0) then
     local since = "since " .. shortDay(periods.first)
     multiple = multiple and (multiple .. " · " .. since) or (since:gsub("^%l", string.upper))
   end
   -- days with prompts but no token numbers, or only a backup's: the figure is a floor
-  local missing, partial = tonumber(p.missing) or 0, tonumber(p.partial) or 0
-  local holes = missing > 0 and missing or partial
-  if holes > 0 then
-    local note = string.format("%d day%s %s", holes, holes == 1 and "" or "s", missing > 0 and "missing" or "partial")
-    multiple = multiple and (multiple .. " · " .. note) or (note:gsub("^%l", string.upper))
+  local notes = {}
+  if missing > 0 then notes[#notes + 1] = string.format("%d day%s missing", missing, missing == 1 and "" or "s") end
+  if partial > 0 then notes[#notes + 1] = string.format("%d day%s partial", partial, partial == 1 and "" or "s") end
+  if #notes > 0 then
+    local note = table.concat(notes, " · ")
+    multiple = multiple and (multiple .. " · " .. note) or note
   end
   local saved = type(comparisons) == "table" and comparisons[key] or nil
   return {
-    label = "API value", period = periodLabel(key), figure = Value.money(figure), multiple = multiple,
+    label = "API value", period = periodLabel(key), figure = (floor and "≥" or "") .. Value.money(figure), multiple = multiple,
     comparison = saved and (Value.same(saved.from, p.from) or p.rolling) and saved.text or nil,
   }
 end
@@ -331,7 +430,7 @@ function M.demoValue(on)
 end
 
 -- Draws the row after the credits. Returns the next y; M.valueY is where its first line sits.
-local function valueRow(els, y)
+local function valueRow(els, y, now)
   M.valueY = nil
   local l = valueLines(periodsNow(), selected(), includeBuddy(), M.demoPeriods and M.demoComparisons or setting(COMPARE_KEY, {}))
   if not l then return y end
@@ -346,8 +445,15 @@ local function valueRow(els, y)
   M.valueY = { y - 4, y + 20 }
   y = y + 24
   if l.multiple then
-    els[#els + 1] = { type = "text", text = txt(l.multiple, 11, C.dim), frame = { x = PAD, y = y, w = bw, h = 16 } }
-    y = y + 20
+    local summary, h = wrapped(l.multiple, 11, C.dim, bw)
+    els[#els + 1] = { type = "text", text = summary, frame = { x = PAD, y = y, w = bw, h = h } }
+    y = y + h + 4
+  end
+  local tokenNote = not M.demoPeriods and M.tokenStatus(now)
+  if tokenNote then
+    local summary, h = wrapped(tokenNote, 11, C.dim, bw)
+    els[#els + 1] = { type = "text", text = summary, frame = { x = PAD, y = y, w = bw, h = h } }
+    y = y + h + 4
   end
   if l.comparison then
     local styled, h = wrapped(l.comparison, 11, WARM, bw)
@@ -608,9 +714,9 @@ end
 
 -- 1.2M, 34.5K: token counts for the card and the menu bar
 local function big(n)
-  if n >= 1e9 then return string.format("%.1fB", n / 1e9) end
-  if n >= 1e6 then return string.format("%.1fM", n / 1e6) end
-  if n >= 1e3 then return string.format("%.1fK", n / 1e3) end
+  if n >= 1e9 - 5e4 then return string.format("%.1fB", n / 1e9) end
+  if n >= 1e6 - 50 then return string.format("%.1fM", n / 1e6) end
+  if n >= 999.5 then return string.format("%.1fK", n / 1e3) end
   return tostring(math.floor(n))
 end
 
@@ -623,13 +729,21 @@ end
 -- The menu bar's words: the lead AI's tightest limit, its level and whether it's old.
 -- Nil before there are numbers.
 function M.menuTitle(now)
-  local res = leadResults()
+  now = now or os.time()
+  local res, err = leadResults()
   local top = P.tightest(res, S.providers[S.lead].hide)
   if not top then return nil end
   local refresh = S.providers[S.lead].refresh
-  local stale = type(res.fetched_at) == "number" and refresh ~= nil and P.isStale(res.fetched_at, refresh, now)
+  local stale = type(res.fetched_at) ~= "number"
+    or (refresh and P.isStale(res.fetched_at, refresh, now))
+  for _, it in ipairs(P.visible(res, S.providers[S.lead].hide)) do
+    if it.resets_at and it.resets_at <= now then stale = true end
+  end
+  local tooltip = P.byId(S.lead).name .. " · " .. top.label .. " " .. P.figure(top)
+  if stale then tooltip = tooltip .. " · last checked " .. P.age(res.fetched_at, now) end
+  if err then tooltip = tooltip .. " · last check failed: " .. err end
   return { pct = top.pct, level = P.level(top.pct, top.severity, S), stale = stale == true,
-    tooltip = P.byId(S.lead).name .. " · " .. top.label .. " " .. P.figure(top) }
+    tooltip = tooltip }
 end
 
 -- The menu bar's usage part: the lead AI with each limit and its reset, Claude's last
@@ -677,6 +791,17 @@ end
 
 -- Claude's section: header, token strip, Buddy's share, limits, credits, the API value row,
 -- the week's breakdown and any error. Returns the next y.
+-- A separate clock from plan polling: a fresh plan response cannot freshen token totals.
+M.tokenHealth = {}
+function M.tokenStatus(now)
+  now = now or os.time()
+  local health = M.tokenHealth or {}
+  local at = health.lastSuccess
+  if not health.lastError and (not M.tokens or (type(at) == "number" and now - at <= math.max(900, staleAfter()))) then return nil end
+  local age = type(at) == "number" and ("tokens as of " .. when(at, now):gsub("^at ", "")) or "tokens not checked yet"
+  return age .. (health.lastError and " · scan failed" or "")
+end
+
 local function claudeSection(els, now)
   local status, stale = "", data and isStale(data.fetched_at, now)
   if data then
@@ -688,9 +813,16 @@ local function claudeSection(els, now)
   local y = strip(els, 44)
   local tk = M.tokens
   if tk and (tk.tokens24h or 0) > 0 then
-    local line = string.format("24h: %s tokens · %d replies · ≈$%.0f", big(tk.tokens24h), tk.replies24h or 0, tk.cost24h or 0)
+    local line = string.format("24h: %s tokens · %d replies · ≈%s", big(tk.tokens24h), tk.replies24h or 0, Value.money(tk.cost24h or 0))
     local summary, h = wrapped(line, 11, C.dim, W - 2 * PAD)
     els[#els + 1] = { type = "text", text = summary, frame = { x = PAD, y = y - 4, w = W - 2 * PAD, h = h } }
+    y = y + h + 4
+  end
+  local hasValue = data and valueLines(periodsNow(), selected(), includeBuddy())
+  local tokenNote = not hasValue and M.tokenStatus(now)
+  if tokenNote then
+    local summary, h = wrapped(tokenNote, 11, C.dim, W - 2 * PAD)
+    els[#els + 1] = { type = "text", text = summary, frame = { x = PAD, y = y, w = W - 2 * PAD, h = h } }
     y = y + h + 4
   end
   y = buddyRow(els, y)
@@ -698,7 +830,7 @@ local function claudeSection(els, now)
     for _, it in ipairs(P.visible(data, S.providers.claude.hide)) do -- limits, then credits
       y = row(els, y, it.label, P.figure(it), it.pct, stale and C.dim or barColor(it.pct, it.severity), resetText(it.resets_at, now))
     end
-    y = valueRow(els, y)
+    y = valueRow(els, y, now)
     local parts = {}
     for _, b in ipairs(data.breakdown or {}) do parts[#parts + 1] = b.name .. " " .. b.pct .. "%" end
     if #parts > 0 then
@@ -729,6 +861,12 @@ function M.elements(now)
   local y
   if S.claudeOn then y = claudeSection(els, now) else y = leadSection(els, S.lead, now) end
   y = otherSection(els, y, now)
+  local gap = P.gapText(M.gap, now)
+  if gap then
+    local message, h = wrapped(gap, 11, C.dim, W - 2 * PAD)
+    els[#els + 1] = { type = "text", text = message, frame = { x = PAD, y = y, w = W - 2 * PAD, h = h } }
+    y = y + h + 4
+  end
   local update = M.updater and M.updater.available
   M.updateY = nil
   if update then
@@ -784,6 +922,8 @@ function M.inject(state)
   if state.data ~= nil then data = v(state.data) end
   if state.lastError ~= nil then lastError = v(state.lastError) end
   if state.tokens ~= nil then M.tokens = v(state.tokens) end
+  if state.tokenHealth ~= nil then M.tokenHealth = state.tokenHealth end
+  if state.gap ~= nil then M.gap = v(state.gap) end
   if state.settings ~= nil then S = state.settings end
   if state.results ~= nil or state.errors ~= nil then
     injected = { results = state.results or {}, errors = state.errors or {} }
@@ -842,7 +982,7 @@ end
 -- The period menu, from a click on the row's first line.
 local function valueMenu()
   local items = {}
-  for _, p in ipairs(Value.PERIODS) do
+  for _, p in ipairs(M.valuePeriods()) do
     items[#items + 1] = { title = p.label, checked = selected() == p.key, fn = function()
       hs.settings.set(PERIOD_KEY, p.key)
       render()
@@ -899,7 +1039,7 @@ function M.tokenArgs(agentDir)
   return args
 end
 local function scanTokens()
-  if tokTask and tokTask:isRunning() then return end
+  if tokTask then return end -- the exit callback, not process exit, releases this attempt
   local args = M.tokenArgs(type(CFG.ai) == "table" and CFG.ai.agent_dir)
   if IMPORT_HISTORY then args[#args + 1] = "--history" end
   local session, week = planStarts(data)
@@ -908,17 +1048,38 @@ local function scanTokens()
   if type(CFG.plan_price) == "number" and CFG.plan_price > 0 then
     args[#args + 1], args[#args + 2] = "--plan-price", tostring(CFG.plan_price)
   end
-  tokTask = hs.task.new("/usr/bin/nice", function(_, out)
-    local ok, res = pcall(hs.json.decode, out or "")
-    if ok and type(res) == "table" and res.ok then
-      M.tokens = res
+  local finished, scan = false, nil
+  local function finish(res, err, terminate)
+    if finished then return end
+    finished = true
+    if M.tokenGuard then M.tokenGuard:stop(); M.tokenGuard = nil end
+    tokTask = nil
+    if terminate and scan then pcall(function() if scan:isRunning() then scan:terminate() end end) end
+    M.tokenHealth.lastError = err
+    if res then
+      M.tokens, M.tokenHealth.lastSuccess = res, os.time()
       if M.chartWin then M.chartWin.pushTokens(TOKENS) end
-      render()
-      checkComparison()
     end
+    render()
+    if res then checkComparison() end
+  end
+  local made, created = pcall(hs.task.new, "/usr/bin/nice", function(code, out)
+    local ok, res = pcall(hs.json.decode, out or "")
+    if code == 0 and ok and type(res) == "table" and res.ok then finish(res)
+    else finish(nil, "Token scan failed") end
   end, args)
-  tokTask:start()
+  if not made or not created then return finish(nil, "Token scan could not start") end
+  scan, tokTask = created, created
+  local started, running = pcall(function() return scan:start() end)
+  if not started or not running then return finish(nil, "Token scan could not start") end
+  if finished then return end
+  M.tokenGuard = hs.timer.doAfter(120, function()
+    if finished then return end
+    -- Mark this attempt done before terminating: a late callback cannot replace new data.
+    finish(nil, "Token scan timed out", true)
+  end)
 end
+M.scanTokens = scanTokens
 
 -- Open the usage chart window (demo = made-up data, for trying it out).
 function M.chart(demo)
@@ -926,7 +1087,7 @@ function M.chart(demo)
   render()
   M.chartWin = M.chartWin or dofile(DIR .. "/chart.lua")
   M.chartWin.open({ dir = DIR, history = HIST, tokens = TOKENS, billing = HIST_DIR .. "/billing.json", current = data, demo = demo,
-                    importHistory = IMPORT_HISTORY })
+                    importHistory = IMPORT_HISTORY, cadence = claudeRefresh() })
   scanTokens()
 end
 
@@ -1029,7 +1190,12 @@ function M.start()
     print("ClaudeUsage: " .. App.NAME .. ".app shows the card now. Trash the app to have it back here.")
     return M
   end
-  pruneHistory()
+  local gap, pruned, pruneErr = M.prepareHistory()
+  M.gap = gap or hs.settings.get(GAP_KEY)
+  if not P.gapText(M.gap) then M.gap = nil end
+  hs.settings.set(GAP_KEY, M.gap)
+  hs.fs.mkdir(HIST_DIR)
+  if not pruned then print("ClaudeUsage history: " .. tostring(pruneErr)) end
   M.canvas = hs.canvas.new({ x = 0, y = 0, w = W, h = 100 })
   -- One above the desktop-icon level: Finder's full-screen desktop window shares that
   -- level and, once it's ordered in front, swallows every click meant for the card.
@@ -1090,7 +1256,15 @@ M.refresh = refresh
 M.ageText, M.resetText, M.isStale = ageText, resetText, isStale -- for tests
 M.barColor, M.C = barColor, C
 M.valueLines, M.planStarts, M.checkComparison = valueLines, planStarts, checkComparison
-M.pruneHistory = pruneHistory
+M.pruneHistory, M.historyRow, M.big, M.selected = pruneHistory, historyRow, big, selected
 -- Latest Claude usage JSON (the buddy reads it); none while Claude is off the card.
-function M.current() return S.claudeOn and data or nil end
+function M.current()
+  if not S.claudeOn then return nil end
+  local gap = P.gapText(M.gap) and M.gap or nil
+  if not lastError and not gap then return data end
+  local res = { limits = {}, credits = {} }
+  for k, v in pairs(data or {}) do res[k] = v end
+  res.error, res.gap = lastError, gap
+  return res
+end
 return M

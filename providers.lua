@@ -104,10 +104,15 @@ end
 local function isCredit(it) return type(it.used) == "number" end
 local function pct(it) return string.format("%d%%", math.floor(it.pct + 0.5)) end
 
+-- Keep fractional caps: rounding a half-dollar limit to zero makes the row impossible.
+local function capMoney(n)
+  return n % 1 == 0 and string.format("$%.0f", n) or string.format("$%.2f", n)
+end
+
 -- The figure on a full row: "41%", or dollars the way Claude's credit rows show them.
 function P.figure(it)
   if not isCredit(it) then return pct(it) end
-  if type(it.limit) == "number" then return string.format("$%.2f / $%d", it.used, math.floor(it.limit)) end
+  if type(it.limit) == "number" then return string.format("$%.2f / ", it.used) .. capMoney(it.limit) end
   return string.format("$%.2f", it.used)
 end
 
@@ -119,13 +124,13 @@ function P.short(it)
     return pct(it) .. (suffix and " " .. suffix or "")
   end
   local used = it.used < 10 and string.format("$%.2f", it.used) or string.format("$%d", math.floor(it.used + 0.5))
-  if type(it.limit) == "number" then return used .. string.format(" / $%d", math.floor(it.limit)) end
+  if type(it.limit) == "number" then return used .. " / " .. capMoney(it.limit) end
   return used
 end
 
 -- Numbers older than three checks have missed some and show grey.
 function P.isStale(fetched_at, refresh, now)
-  return (now or os.time()) - (fetched_at or 0) > 3 * refresh
+  return type(fetched_at) ~= "number" or (now or os.time()) - fetched_at > 3 * (refresh or 300)
 end
 
 -- The arguments after bin/ai-usage for one provider.
@@ -167,31 +172,82 @@ end
 
 -- Words ------------------------------------------------------------------------------------
 
--- Claude's part of the answer, worded exactly as it always was.
-local function claudeText(d, hide)
-  local parts, session = {}, nil
-  for _, l in ipairs(type(d) == "table" and type(d.limits) == "table" and d.limits or {}) do
-    if type(l) == "table" and type(l.pct) == "number" and not hide[l.label] then
-      if l.label == "Current session" then
-        parts[#parts + 1] = string.format("Session %d%%", math.floor(l.pct + 0.5))
-        session = session or l.pct
-      elseif l.label == "Week · all models" then
-        parts[#parts + 1] = string.format("week %d%%", math.floor(l.pct + 0.5))
-      end
-    end
-  end
-  if #parts == 0 then return "I can't see your usage right now." end
-  local pct = session or 0
-  return table.concat(parts, ", ") .. "." .. (pct >= 80 and " Running hot!" or pct >= 50 and " Halfway there." or " Plenty left!")
+-- Relative ages stay understandable when spoken, including snapshots from previous days.
+function P.age(ts, now)
+  if type(ts) ~= "number" then return "check time unknown" end
+  local seconds = math.max(0, (now or os.time()) - ts)
+  if seconds < 60 then return "just now" end
+  local n, unit = math.floor(seconds / 60), "minute"
+  if seconds >= 86400 then n, unit = math.floor(seconds / 86400), "day"
+  elseif seconds >= 3600 then n, unit = math.floor(seconds / 3600), "hour" end
+  return n .. " " .. unit .. (n == 1 and "" or "s") .. " ago"
 end
 
--- One provider in a sentence: "Codex: Week 41%." Its last numbers win over an error.
-function P.summary(name, res, err, hide)
+-- A startup gap is useful for the rest of that day, not an enduring warning.
+P.GAP_SECONDS = 24 * 3600 -- ordinary overnight shutdowns need no notice
+function P.gapText(gap, now)
+  now = now or os.time()
+  if type(gap) ~= "table" or type(gap.from) ~= "number" or type(gap.to) ~= "number"
+      or gap.to - gap.from < P.GAP_SECONDS or os.date("%Y-%m-%d", gap.to) ~= os.date("%Y-%m-%d", now) then return nil end
+  local seconds = gap.to - gap.from
+  local unit, scale = seconds >= 86400 and "day" or "hour", seconds >= 86400 and 86400 or 3600
+  local n = math.floor(seconds / scale + 0.5)
+  return "No checks for " .. n .. " " .. unit .. (n == 1 and "" or "s") .. ": Buddy wasn't running"
+end
+
+local function freshness(res, hide, refresh, now)
+  if type(res) ~= "table" then return nil end
+  local expired = false
+  for _, it in ipairs(P.visible(res, hide)) do
+    if it.resets_at and it.resets_at <= now then expired = true end
+  end
+  if not P.isStale(res.fetched_at, refresh, now) and not expired then return nil end
+  local age = type(res.fetched_at) == "number" and ("as of " .. P.age(res.fetched_at, now)) or "check time unknown"
+  return age .. (expired and "; reset passed" or "")
+end
+
+local function failed(err)
+  return str(err) and ("Last check failed: " .. err .. ". ") or ""
+end
+
+-- A missing session is not zero usage. Hidden limits still constrain reassurance, and
+-- retained numbers after a failed check or expired reset never sound current.
+local function claudeText(d, hide, refresh, now, s)
+  local parts, session, highest, level = {}, false, 0, "ok"
+  for _, l in ipairs(P.visible(d)) do
+    if l.kind == "limit" then
+      if not hide[l.label] then
+        local label = l.label == "Current session" and "Session"
+          or l.label == "Week · all models" and "week" or l.label
+        parts[#parts + 1] = label:gsub(" · ", " ") .. " " .. P.figure(l)
+        session = session or l.label == "Current session"
+      end
+      highest = math.max(highest, l.pct)
+      local severity = P.level(l.pct, l.severity, s)
+      if severity == "hot" or (severity == "warn" and level == "ok") then level = severity end
+    end
+  end
+  local err = type(d) == "table" and d.error
+  if #parts == 0 then return failed(err) .. "I can't see your usage right now." end
+  local stale = freshness(d, nil, refresh, now)
+  local body = table.concat(parts, ", ") .. (stale and (" (" .. stale .. ")") or "") .. "."
+  if not stale and not str(err) then
+    if highest >= 80 or level == "hot" then body = body .. " Running hot!"
+    elseif highest >= 50 or level == "warn" then body = body .. " Halfway there."
+    elseif session then body = body .. " Plenty left!" end
+  end
+  return failed(err) .. body
+end
+
+-- One provider in a sentence, retaining both last good numbers and the current error.
+function P.summary(name, res, err, hide, refresh, now)
+  now = now or os.time()
   local body
   if type(res) == "table" then
+    err = err or res.error
     local top = P.tightest(res, hide)
-    if res.blocked then body = "blocked right now"
-    elseif top then body = top.label .. " " .. P.figure(top)
+    if res.blocked then body = "blocked at last check"
+    elseif top then body = top.label:gsub(" · ", " ") .. " " .. P.figure(top)
     else
       local parts = { str(res.plan) }
       for _, f in ipairs(type(res.facts) == "table" and res.facts or {}) do
@@ -199,18 +255,26 @@ function P.summary(name, res, err, hide)
       end
       if #parts > 0 then body = table.concat(parts, ", ") end
     end
+    local stale = body and freshness(res, hide, refresh, now)
+    if stale then body = body .. " (" .. stale .. ")" end
   end
-  return name .. ": " .. (body or err or "no numbers yet") .. "."
+  return name .. ": " .. failed(err) .. (body or (err and "No current numbers" or "no numbers yet")) .. "."
 end
 
--- The answer to /usage and "how's my usage?": Claude as always, then every other AI that's on.
+-- The answer to /usage and "how's my usage?": every AI that's on, with source freshness.
 -- others: { { id, name, res, err } }, in the user's order.
-function P.usageText(claude, others, s)
+function P.usageText(claude, others, s, now)
+  now = now or os.time()
   local sentences = {}
-  if s.claudeOn then sentences[1] = claudeText(claude, s.providers.claude.hide) end
-  for _, o in ipairs(others or {}) do
-    sentences[#sentences + 1] = P.summary(o.name, o.res, o.err, (s.providers[o.id] or {}).hide)
+  if s.claudeOn then
+    sentences[1] = claudeText(claude, s.providers.claude.hide, s.providers.claude.refresh, now, s)
   end
+  for _, o in ipairs(others or {}) do
+    local ps = s.providers[o.id] or {}
+    sentences[#sentences + 1] = P.summary(o.name, o.res, o.err, ps.hide, ps.refresh, now)
+  end
+  local gap = type(claude) == "table" and P.gapText(claude.gap, now)
+  if gap then sentences[#sentences + 1] = gap .. "." end
   if #sentences == 0 then return "I can't see your usage right now." end
   return table.concat(sentences, " ")
 end

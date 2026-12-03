@@ -12,6 +12,7 @@
 -- (the last 80 lines), so a reload doesn't wipe it.
 
 local C = {}
+local panelGeneration = 0
 
 local KEY = "claudeBuddy.chat"
 local SEQ_KEY = "claudeBuddy.chatSeq"
@@ -127,14 +128,20 @@ end
 -- The whole transcript, newest last (the brain reads it for messages from Telegram).
 function C.history() return history end
 
+local function stopOpener()
+  panelGeneration = panelGeneration + 1
+  if C.openerTimer then C.openerTimer:stop(); C.openerTimer = nil end
+end
+
 function C.forget()
+  stopOpener()
   history = {}
   C.dumpWords = nil
   hs.settings.set(KEY, history)
   hs.settings.set(DRAFT_KEY, nil)
   os.remove(archive)
   if C.wv then
-    C.wv:evaluateJavaScript("document.querySelectorAll('#log .msg, #log .note, #log .hint, #log .aside').forEach(e => e.remove()); window.thinking(false); document.getElementById('text').value = ''; document.getElementById('text').dispatchEvent(new Event('input'));")
+    C.wv:evaluateJavaScript("window.clearHistory(); window.thinking(false); document.getElementById('text').value = ''; document.getElementById('text').dispatchEvent(new Event('input'));")
   end
 end
 
@@ -168,6 +175,7 @@ function C.isOpen() return C.wv ~= nil end
 -- Closing hands the keyboard back to the app you were in before the panel opened, and
 -- lets the brain note anything worth remembering from the chat.
 function C.close()
+  stopOpener()
   if Dictate then Dictate.cancel() end
   if C.opts and C.opts.onDictate then C.opts.onDictate(false) end
   if C.opts and C.opts.onClose then C.opts.onClose() end
@@ -359,6 +367,8 @@ function C.open(opts)
     return
   end
   C.opts = opts
+  panelGeneration = panelGeneration + 1
+  local panel = panelGeneration
   local last = history[#history]
   local greet = opts.opener and (not last or now() - (last.at or 0) > GREET_AFTER)
 
@@ -466,7 +476,7 @@ function C.open(opts)
     :level(hs.drawing.windowLevels.floating)
     :behavior(hs.drawing.windowBehaviors.canJoinAllSpaces)
     :deleteOnClose(true)
-    :windowCallback(function(action) if action == "closing" then C.wv = nil end end)
+    :windowCallback(function(action) if action == "closing" then stopOpener(); C.wv = nil end end)
     :html(html)
     :show()
   if not opts.noFocus then
@@ -474,7 +484,13 @@ function C.open(opts)
     hs.focus()
   end
 
-  if greet then C.openerTimer = hs.timer.doAfter(0.3, function() opts.opener(reply) end) end
+  if greet then C.openerTimer = hs.timer.doAfter(0.3, function()
+    if panel ~= panelGeneration or not C.wv then return end
+    C.openerTimer = nil
+    opts.opener(function(...)
+      if panel == panelGeneration and C.wv then reply(...) end
+    end)
+  end) end
 end
 
 return C

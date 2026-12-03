@@ -19,9 +19,11 @@ local HOST = dofile((debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or ".")
 local MODELS = { "large-v3-turbo", "large-v3-turbo-q5_0", "medium.en", "small.en", "base.en", "small", "base", "tiny.en" }
 local SILENT = 1600 -- loudest sample below this (out of 32767) means nobody spoke
 local MIN_SECS = 0.4
+local MAX_SECS = 120 -- a lost keyup must never leave the microphone running
 
 local FFMPEG, WHISPER, MODEL, LANG
 local rec, onStop, failed -- the running recording, what to do once it stops, why it died
+local recordingId = 0
 
 local function now() return hs.timer.secondsSinceEpoch() end
 local function exists(p) return p and hs.fs.attributes(p) ~= nil end
@@ -107,9 +109,14 @@ function D.start(fail)
   if why then return nil, why end
   local tmp = hs.fs.temporaryDirectory() or "/tmp/"
   if tmp:sub(-1) ~= "/" then tmp = tmp .. "/" end
-  local file, t0 = string.format("%sclaude-buddy-%d.wav", tmp, math.floor(now() * 1000)), now()
+  recordingId = recordingId + 1 -- a cancelled process may finish after the next hold starts
+  local file, t0 = string.format("%sclaude-buddy-%d-%d.wav", tmp, math.floor(now() * 1000), recordingId), now()
   failed = nil
-  rec = hs.task.new(FFMPEG, function(code, _, err)
+  local recording = {}
+  rec = recording
+  recording.task = hs.task.new(FFMPEG, function(code, _, err)
+    if rec ~= recording then os.remove(file); return end
+    if recording.timer then recording.timer:stop() end
     rec = nil
     local done = onStop
     onStop = nil
@@ -125,10 +132,18 @@ function D.start(fail)
     if now() - t0 < MIN_SECS then os.remove(file); return done(nil) end
     transcribe(file, done)
   end, { "-hide_banner", "-loglevel", "error", "-f", "avfoundation", "-i", ":default", "-ac", "1", "-ar", "16000", "-y", file })
-  if not rec:start() then
+  if not recording.task:start() then
     rec = nil
     return nil, "ffmpeg didn't start."
   end
+  recording.timer = hs.timer.doAfter(MAX_SECS, function()
+    if rec ~= recording then return end
+    rec, onStop = nil, nil
+    failed = "Didn't catch that. Try again?"
+    recording.task:terminate()
+    os.remove(file)
+    if fail then fail(failed) end
+  end)
   return true
 end
 
@@ -136,11 +151,16 @@ end
 function D.stop(done)
   if not rec then return done(nil, failed) end
   onStop = done
-  rec:interrupt() -- ffmpeg finishes the file on Ctrl-C
+  rec.task:interrupt() -- ffmpeg finishes the file on Ctrl-C
 end
 
 function D.cancel()
-  if rec then onStop = nil; rec:terminate() end
+  if rec then
+    local recording = rec
+    rec, onStop = nil, nil
+    if recording.timer then recording.timer:stop() end
+    recording.task:terminate()
+  end
 end
 
 function D.recording() return rec ~= nil end

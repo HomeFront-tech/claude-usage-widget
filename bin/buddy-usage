@@ -2,17 +2,22 @@
 """Report Buddy's stored token and dollar tallies by local time period."""
 import json
 import os
+import time
 from datetime import datetime
 
 
 TALLY = os.path.expanduser("~/Library/Application Support/claude-usage-widget/tokens.json")
 
 
-def period(hours: dict, since: float) -> dict:
+def period(hours: dict, since: float, now=None) -> dict:
+    now = time.time() if now is None else now
     result = {"calls": 0, "tokens": 0, "cost": 0.0, "local_calls": 0,
-              "models": {}, "kinds": {}}
+              "models": {}, "kinds": {}, "future_rows": 0}
     for stamp, hour in hours.items():
         try:
+            if float(stamp) > now:
+                result["future_rows"] = result.get("future_rows", 0) + 1
+                continue
             if float(stamp) < since:
                 continue
         except (TypeError, ValueError):
@@ -39,12 +44,16 @@ def period(hours: dict, since: float) -> dict:
     return result
 
 
-def task_period(tasks: dict, since: float) -> dict:
+def task_period(tasks: dict, since: float, now=None) -> dict:
     """Task sessions Buddy started for you: Claude Code sessions, so they're apart from its calls."""
+    now = time.time() if now is None else now
     result = {"sessions": 0, "tokens": 0, "cost": 0.0}
     ids = set()
     for stamp, row in tasks.items():
         try:
+            if float(stamp) > now:
+                result["future_rows"] = result.get("future_rows", 0) + 1
+                continue
             if float(stamp) < since:
                 continue
             result["tokens"] += row[0]
@@ -70,7 +79,7 @@ def main() -> None:
     month = today.replace(day=1)
     starts = {"today": today.timestamp(), "week": now_h - 167 * 3600, "month": month.timestamp()}
     print(json.dumps({"ok": True, "periods": {
-        name: dict(period(buddy, since), tasks=task_period(tasks, since)) for name, since in starts.items()
+        name: dict(period(buddy, since, now.timestamp()), tasks=task_period(tasks, since, now.timestamp())) for name, since in starts.items()
     }}))
 
 
