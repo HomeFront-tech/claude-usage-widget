@@ -24,6 +24,7 @@ return function(t, dir)
       end,
     } or nil
     local W = dofile(dir .. "/usage_widget.lua")
+    W.inject({ data = { limits = { { label = "Current session", pct = 10 } } } })
     W.tokens = { periods = { first = 0, list = list } }
     return W
   end

@@ -1,5 +1,5 @@
 -- usage_alerts.lua: "Tell me when one turns red" says each limit once, and again only after
--- it drops back below yellow (a new window, or a raised cap).
+-- a new reset window or a drop back below yellow (a raised cap or a reset without a time).
 return function(t, dir)
   local P, A = dofile(dir .. "/providers.lua"), dofile(dir .. "/usage_alerts.lua")
   local on, state = P.settings({ usage = { alert_red = true } }), {}
@@ -22,6 +22,22 @@ return function(t, dir)
   local quiet = {}
   t.eq(#A.check(quiet, "codex", { { label = "Week", pct = 99 } }, P.settings({})), 0, "off by default")
   t.eq(next(quiet), nil, "nothing stored")
+  local windows = {}
+  local function hot(reset)
+    return #A.check(windows, "codex", { { label = "Week", pct = 95, resets_at = reset } }, on)
+  end
+  t.eq(hot(10000), 1, "first hot window alerts")
+  t.eq(hot(10180), 0, "three minutes of reset jitter does not repeat")
+  t.eq(hot(9700), 0, "five minutes backward is still the same window")
+  t.eq(hot(nil), 0, "missing reset does not forget the remembered window")
+  t.eq(hot(10000 + 7 * 86400), 1, "missed reset re-arms an already hot new window")
+  t.eq(hot(10000 + 7 * 86400), 0, "new window only alerts once")
+  t.eq(hot(10000 + 14 * 86400), 1, "successive hot windows each alert")
+  local legacy = { ["codex|Week"] = true }
+  t.eq(#A.check(legacy, "codex", { { label = "Week", pct = 95, resets_at = 10000 } }, on), 0,
+    "legacy fired state learns its window without repeating")
+  t.eq(#A.check(legacy, "codex", { { label = "Week", pct = 95, resets_at = 20000 } }, on), 1,
+    "migrated state re-arms next window")
   t.eq(A.line("Codex", { label = "Week", pct = 91.4 }, "Resets Mon 9:00 AM"), "Heads up: Codex Week is at 91%. Resets Mon 9:00 AM.", "line")
   t.eq(A.line("OpenRouter", { label = "This month", used = 46, limit = 50, pct = 92 }, ""), "Heads up: OpenRouter This month is at 92%.",
     "no reset")

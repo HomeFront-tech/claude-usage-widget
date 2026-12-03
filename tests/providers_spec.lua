@@ -84,6 +84,12 @@ return function(t, dir)
   t.eq(P.short({ used = 18.4, limit = 50, pct = 36.8 }), "$18 / $50", "short dollars")
   t.eq(P.short({ used = 3.2, limit = 20, pct = 16 }), "$3.20 / $20", "cents under $10")
 
+  t.eq(P.figure({ used = 0.25, limit = 0.50, pct = 50 }), "$0.25 / $0.50", "fractional cap on full row")
+  t.eq(P.short({ used = 0.25, limit = 0.50, pct = 50 }), "$0.25 / $0.50", "fractional cap on compact row")
+  t.eq(P.figure({ used = 0, limit = 99.95, pct = 0 }), "$0.00 / $99.95", "cap keeps meaningful cents")
+  t.eq(P.short({ used = 1, limit = 120.25, pct = 1 }), "$1.00 / $120.25", "large cap keeps meaningful cents")
+  t.eq(P.figure({ used = 0.004, limit = 9.995, pct = 0 }), "$0.00 / $9.99", "cap rounds to displayed cents")
+
   -- stale and argv
   local now = os.time()
   t.ok(P.isStale(now - 901, 300, now) and not P.isStale(now - 899, 300, now), "stale after 3x refresh")
@@ -108,37 +114,84 @@ return function(t, dir)
   t.eq(P.grokPlan({ renews_day = 28 }, at(2026, 10, 28, 9)).facts[1], "Renews today", "renewal today")
   t.eq(#P.grokPlan({}, at(2026, 10, 28)).facts, 0, "no day, no facts")
 
-  -- a Claude-only text is exactly today's
+  -- Claude text uses all visible buckets and only reassures on fresh results
   local only = P.settings({})
-  local claude = { limits = { { label = "Current session", pct = 55.4 }, { label = "Week · all models", pct = 20 } } }
+  local claude = { fetched_at = now, limits = { { label = "Current session", pct = 55.4 }, { label = "Week · all models", pct = 20 } } }
   t.eq(P.usageText(claude, {}, only), "Session 55%, week 20%. Halfway there.", "Claude text unchanged")
-  t.eq(P.usageText({ limits = { { label = "Current session", pct = 85 } } }, {}, only), "Session 85%. Running hot!", "hot")
-  t.eq(P.usageText({ limits = { { label = "Current session", pct = 10 } } }, {}, only), "Session 10%. Plenty left!", "plenty")
-  t.eq(P.usageText({ limits = { { label = "Week · all models", pct = 95 } } }, {}, only), "week 95%. Plenty left!",
-    "only the week, exactly as before")
+  t.eq(P.usageText({ fetched_at = now, limits = { { label = "Current session", pct = 85 } } }, {}, only), "Session 85%. Running hot!", "hot")
+  t.eq(P.usageText({ fetched_at = now, limits = { { label = "Current session", pct = 10 } } }, {}, only), "Session 10%. Plenty left!", "plenty")
+  t.eq(P.usageText({ fetched_at = now, limits = { { label = "Week · all models", pct = 95 } } }, {}, only), "week 95%. Running hot!",
+    "a hot week is never reassured by a missing session")
   t.eq(P.usageText(nil, {}, only), "I can't see your usage right now.", "no numbers")
   local hideSession = P.settings({ usage = { providers = { claude = { hide = { "Current session" } } } } })
-  t.eq(P.usageText(claude, {}, hideSession), "week 20%. Plenty left!", "a hidden Claude limit is left out")
+  t.eq(P.usageText(claude, {}, hideSession), "week 20%. Halfway there.", "hidden limits still constrain reassurance")
 
   -- several providers
   local many = P.settings({ usage = { order = { "claude", "codex", "openrouter", "grok_plan" } } })
-  local others = { { id = "codex", name = "Codex", res = { ok = true, limits = { { label = "Week", pct = 41 } } } },
+  g.fetched_at = now
+  local others = { { id = "codex", name = "Codex", res = { ok = true, fetched_at = now, limits = { { label = "Week", pct = 41 } } } },
     { id = "openrouter", name = "OpenRouter", err = "Key not accepted" },
     { id = "grok_plan", name = "Grok", res = g } }
-  t.eq(P.usageText(claude, others, many), "Session 55%, week 20%. Halfway there. Codex: Week 41%. OpenRouter: Key not accepted. "
+  t.eq(P.usageText(claude, others, many), "Session 55%, week 20%. Halfway there. Codex: Week 41%. OpenRouter: Last check failed: Key not accepted. No current numbers. "
     .. "Grok: SuperGrok, renews Nov 14.", "every provider in order")
   t.eq(P.usageText(nil, { others[1] }, P.settings({ usage = { order = { "codex" } } })), "Codex: Week 41%.", "Claude off")
-  t.eq(P.summary("Codex", { ok = true, blocked = true, limits = {} }, nil, {}), "Codex: blocked right now.", "blocked")
+  t.eq(P.summary("Codex", { ok = true, fetched_at = now, blocked = true, limits = {} }, nil, {}), "Codex: blocked at last check.", "blocked")
   t.eq(P.summary("Codex", nil, nil, {}), "Codex: no numbers yet.", "nothing yet")
-  t.eq(P.summary("OpenRouter", { ok = true, credits = { { label = "This month", used = 18.4, limit = 50, pct = 36.8 } } }, nil, {}),
+  t.eq(P.summary("OpenRouter", { ok = true, fetched_at = now, credits = { { label = "This month", used = 18.4, limit = 50, pct = 36.8 } } }, nil, {}),
     "OpenRouter: This month $18.40 / $50.", "credit summary")
-  t.eq(P.summary("Codex", { ok = true, limits = { { label = "Week", pct = 41 } } }, nil, { Week = true }), "Codex: no numbers yet.",
+  t.eq(P.summary("Codex", { ok = true, fetched_at = now, limits = { { label = "Week", pct = 41 } } }, nil, { Week = true }), "Codex: no numbers yet.",
     "hidden limits left out")
-  t.eq(P.summary("Codex", { ok = true, facts = { "12,000 credits left" } }, nil, {}), "Codex: 12,000 credits left.", "facts")
+  t.eq(P.summary("Codex", { ok = true, fetched_at = now, facts = { "12,000 credits left" } }, nil, {}), "Codex: 12,000 credits left.", "facts")
   t.eq(P.checkText({ ok = true, limits = { { label = "Week", pct = 41 } } }, {}), "Working · Week 41%", "check: tightest")
   t.eq(P.checkText({ ok = true, facts = { "12,000 credits left" } }, {}), "Working · 12,000 credits left", "check: fact")
   t.eq(P.checkText({ ok = true }, {}), "Working", "check: nothing to show")
   t.eq(P.checkText({ ok = false, error = "Key not accepted" }, {}), "Key not accepted", "check: error")
   t.eq(P.checkText(nil, {}), "Couldn't run the check", "check: nothing")
+  local stale = { fetched_at = now - 7200, limits = {
+    { label = "Current session", pct = 1 }, { label = "Week · all models", pct = 100 } } }
+  t.eq(P.usageText(stale, {}, only, now), "Session 1%, week 100% (as of 2 hours ago).", "stale numbers have age and no reassurance")
+  local capped = { fetched_at = now, limits = {
+    { label = "Current session", pct = 1 }, { label = "Week · Sonnet", pct = 99 } } }
+  t.eq(P.usageText(capped, {}, only, now), "Session 1%, Week Sonnet 99%. Running hot!", "model cap blocks reassurance with a speakable label")
+  local fable = { ok = true, fetched_at = now, limits = { { label = "Week · Fable", pct = 30 } } }
+  t.eq(P.usageText(fable, {}, only, now), "Week Fable 30%.", "spoken model label has no middle dot")
+  t.eq(P.summary("Codex", fable, nil, {}, 300, now), "Codex: Week Fable 30%.", "other provider speech also removes middle dots")
+  t.eq(P.checkText(fable, {}), "Working · Week · Fable 30%", "on-screen check label retains middle dots")
+  t.eq(fable.limits[1].label, "Week · Fable", "speech never mutates the source label")
+  local hideModel = P.settings({ usage = { providers = { claude = { hide = { "Week · Sonnet" } } } } })
+  t.eq(P.usageText(capped, {}, hideModel, now), "Session 1%. Running hot!", "hidden model cap blocks reassurance")
+  capped.limits[2].resets_at = now - 1
+  t.eq(P.usageText(capped, {}, hideModel, now), "Session 1% (as of just now; reset passed).", "hidden expired cap cannot sound current")
+  capped.limits[2].resets_at = nil
+  capped.limits[2].pct, capped.limits[2].severity = 1, "critical"
+  t.ok(P.usageText(capped, {}, only, now):find("Running hot!", 1, true), "provider severity blocks reassurance")
+  t.eq(P.usageText(capped, {}, hideModel, now), "Session 1%. Running hot!", "hidden critical model blocks reassurance")
+  local expired = { fetched_at = now, limits = { { label = "Current session", pct = 1, resets_at = now - 1 } } }
+  t.eq(P.usageText(expired, {}, only, now), "Session 1% (as of just now; reset passed).", "expired reset is retained but qualified")
+  local failedClaude = { fetched_at = now, error = "Offline", limits = { { label = "Current session", pct = 1 } } }
+  t.eq(P.usageText(failedClaude, {}, only, now), "Last check failed: Offline. Session 1%.", "Claude error survives old result")
+  t.eq(P.usageText({ error = "Offline" }, {}, only, now), "Last check failed: Offline. I can't see your usage right now.", "first Claude failure")
+  t.eq(P.summary("Codex", { fetched_at = now - 7200, limits = { { label = "Week", pct = 3 } } }, "Offline", {}, 300, now),
+    "Codex: Last check failed: Offline. Week 3% (as of 2 hours ago).", "provider error and snapshot age both survive")
+  t.eq(P.usageText({ limits = { { label = "Week · all models", pct = 5 } } }, {}, only, now),
+    "week 5% (check time unknown).", "legacy unknown age is not presented as fresh")
+  t.eq(P.age(now - 120, now), "2 minutes ago", "minute age")
+  t.eq(P.age(now - 86400, now), "1 day ago", "day age")
+  t.eq(P.summary("Codex", { fetched_at = now - 1000, limits = { { label = "Week", pct = 3 } } }, nil, {}, 900, now),
+    "Codex: Week 3%.", "provider cadence controls staleness")
+  local gap = { from = now - 6 * 86400, to = now }
+  t.eq(P.gapText(gap, now), "No checks for 6 days: Buddy wasn't running", "gap notice")
+  t.eq(P.gapText(gap, now + 86400), nil, "gap expires next day")
+  t.eq(P.gapText({ from = now - 6 * 3600, to = now }, now), nil, "ordinary six-hour gap is below notice threshold")
+  for _, seconds in ipairs({ 7 * 3600, 12 * 3600, 24 * 3600 - 1, 24 * 3600 }) do
+    local notice = seconds >= 24 * 3600 and "No checks for 1 day: Buddy wasn't running" or nil
+    local shortGap = { from = now - seconds, to = now }
+    t.eq(P.gapText(shortGap, now), notice, "gap notice boundary: " .. seconds)
+    t.eq(P.usageText({ fetched_at = now, gap = shortGap, limits = { { label = "Week · all models", pct = 5 } } }, {}, only, now),
+      "week 5%." .. (notice and (" " .. notice .. ".") or ""), "spoken gap boundary: " .. seconds)
+  end
+  t.eq(P.gapText({}, now), nil, "invalid gap ignored")
+  t.eq(P.usageText({ fetched_at = now, gap = gap, limits = { { label = "Week · all models", pct = 5 } } }, {}, only, now),
+    "week 5%. No checks for 6 days: Buddy wasn't running.", "brain usage text carries today's startup gap")
   t.eq(P.statusLabel(only) .. "|" .. P.statusLabel(many), "Claude plan usage: |AI usage: ", "status label")
 end

@@ -18,6 +18,19 @@ return function(t, dir)
   t.eq(V.multiple({ paid = 200 }, 1284), "6.4× your plan", "multiple")
   t.eq(V.multiple({ paid = nil }, 1284), nil, "no multiple without paid")
   t.eq(V.multiple({ paid = 0 }, 1284), nil, "no multiple when nothing was paid")
+  for _, currency in ipairs({ "$", "US$", "USD" }) do
+    t.eq(V.multiple({ paid = 20, paid_currency = currency }, 40), "2.0× your plan", "US dollar currency " .. currency)
+  end
+  for _, currency in ipairs({ "CA$", "EUR", "mixed", "", false }) do
+    t.eq(V.multiple({ paid = 20, paid_currency = currency }, 40), nil, "no conversion for declared currency " .. tostring(currency))
+  end
+  t.eq(V.paid({ paid = 150, paid_currency = "CA$" }), "paid CA$150", "paid amount keeps its declared currency")
+  t.eq(V.paid({ paid = 12.5, paid_currency = "EUR" }), "paid EUR12.50", "small paid amount keeps cents")
+  t.eq(V.paid({ paid = 12.5 }), "paid $12.50", "old paid amounts default to dollars")
+  t.eq(V.paid({ paid = 0, paid_currency = "CA$" }), "paid CA$0.00", "zero is a known paid amount")
+  t.eq(V.paid({}), nil, "no paid text without amount")
+  t.eq(V.paid({ paid = -1 }), nil, "no paid text for invalid amount")
+  t.eq(V.paid({ paid = 27, paid_currency = "mixed" }), nil, "mixed currencies have no meaningful paid total")
 
   t.eq(V.threshold({ spread = 12 }, 50), 12, "spread wins")
   t.eq(V.threshold({}, 2), 1, "floor of $1")

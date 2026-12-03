@@ -1,6 +1,8 @@
 -- How the card words the age of its numbers and their resets, so old numbers look old.
 return function(t, dir)
   local W = dofile(dir .. "/usage_widget.lua")
+  local Providers = dofile(dir .. "/providers.lua")
+  W.inject({ settings = Providers.settings({}), data = false, lastError = false })
   local function at(day, hour, min) return os.time({ year = 2026, month = 10, day = day, hour = hour, min = min }) end
   local now = at(22, 22, 0)
 
@@ -25,6 +27,98 @@ return function(t, dir)
   t.eq(args[#args - 1], "--agent-dir", "the scanner receives the configured directory")
   t.eq(args[#args], os.getenv("HOME") .. "/Buddy alternate", "the configured directory expands tilde and keeps spaces")
   t.eq(#W.tokenArgs(nil), 5, "the default scanner environment is retained")
+  t.ok(not W.usageFresh({ fetched_at = now, error = "Offline" }, { resets_at = now + 60 }, now), "a failed check cannot react from retained numbers")
+  -- The scanner runs against stand-in tasks only; never touch logs or start a process.
+  local realNew, realAfter = hs.task.new, hs.timer.doAfter
+  local scanOK, scanErr = pcall(function()
+    local attempts, timers, startFails, createFails = {}, {}, false, false
+    hs.timer.doAfter = function(delay, callback)
+      local timer = { delay = delay, callback = callback, stop = function(self) self.stopped = true end }
+      timers[#timers + 1] = timer
+      return timer
+    end
+    hs.task.new = function(_, callback)
+      if createFails then return nil end
+      local task = { callback = callback, running = true, start = function() return not startFails end,
+        isRunning = function(self) return self.running end,
+        terminate = function(self) self.terminated = true; self.running = false; self.callback(15, "") end }
+      attempts[#attempts + 1] = task
+      return task
+    end
+    W.tokens, W.tokenHealth = nil, {}
+    W.scanTokens()
+    t.eq(#attempts, 1, "first token scan starts")
+    t.eq(timers[1].delay, 120, "token scan watchdog is two minutes")
+    t.eq(W.tokenGuard, timers[1], "active watchdog is owned by the module")
+    attempts[1].running = false
+    W.scanTokens()
+    t.eq(#attempts, 1, "an exited process still owns its pending callback")
+    attempts[1].callback(0, hs.json.encode({ ok = true, tokens24h = 7 }))
+    local good, success = W.tokens, W.tokenHealth.lastSuccess
+    t.ok(type(success) == "number", "token success gets its own timestamp")
+    t.ok(timers[1].stopped, "success stops watchdog")
+    t.eq(W.tokenGuard, nil, "success releases the module watchdog")
+    t.eq(W.tokenStatus(success + 900), nil, "tokens fresh at fifteen minutes")
+    t.ok(W.tokenStatus(success + 901):find("tokens as of", 1, true), "older tokens marked independently")
+    W.scanTokens()
+    attempts[2].callback(1, hs.json.encode({ ok = true, tokens24h = 99 }))
+    t.ok(timers[2].stopped and W.tokenGuard == nil, "failure stops and releases the watchdog")
+    t.eq(W.tokens, good, "nonzero exit preserves old totals")
+    t.eq(W.tokenHealth.lastSuccess, success, "failure cannot freshen token clock")
+    t.ok(W.tokenStatus(success):find("scan failed", 1, true), "even a recent failed scan is marked")
+    W.scanTokens()
+    attempts[3].callback(0, "bad JSON")
+    t.eq(W.tokens, good, "malformed output preserves old totals")
+    W.scanTokens()
+    timers[4].callback()
+    t.ok(attempts[4].terminated, "watchdog terminates a hung scan")
+    t.eq(W.tokenHealth.lastError, "Token scan timed out", "timeout is recorded")
+    t.ok(timers[4].stopped and W.tokenGuard == nil, "timeout releases its watchdog")
+    W.scanTokens()
+    t.eq(#attempts, 5, "next tick can scan after timeout")
+    attempts[4].callback(0, hs.json.encode({ ok = true, tokens24h = 999 }))
+    t.eq(W.tokenGuard, timers[5], "late callback cannot release the next watchdog")
+    t.eq(W.tokens, good, "late callback from timed-out scan is ignored")
+    W.scanTokens()
+    t.eq(#attempts, 5, "late callback cannot release the next attempt")
+    attempts[5].callback(0, hs.json.encode({ ok = true, tokens24h = 8 }))
+    t.eq(W.tokens.tokens24h, 8, "next successful scan recovers")
+    t.eq(W.tokenHealth.lastError, nil, "success clears only the token error")
+    startFails = true
+    W.scanTokens()
+    t.ok(W.tokenHealth.lastError, "failure to start is recorded")
+    t.eq(W.tokenGuard, nil, "start failure leaves no watchdog")
+    startFails, createFails = false, true
+    W.scanTokens()
+    t.ok(W.tokenHealth.lastError, "failure to create is recorded")
+    t.eq(W.tokenGuard, nil, "creation failure leaves no watchdog")
+    W.tokens, W.tokenHealth.lastSuccess = nil, nil
+    t.eq(W.tokenStatus(), "tokens not checked yet · scan failed", "first failure has an honest empty state")
+
+    -- Opening a chart passes cadence; its scan is still the fake task above.
+    createFails = false
+    local opened
+    W.chartWin = { open = function(opts) opened = opts end }
+    for _, cadence in ipairs({ 300, 600, 900, 1800 }) do
+      W.inject({ settings = Providers.settings({ usage = { providers = { claude = { refresh = cadence } } } }) })
+      W.chart()
+      t.eq(opened.cadence, cadence, "chart receives Claude cadence " .. cadence)
+      attempts[#attempts].callback(1, "")
+    end
+    W.chartWin = nil
+  end)
+  hs.task.new, hs.timer.doAfter = realNew, realAfter
+  W.chartWin = nil
+  W.tokens, W.tokenHealth = nil, {}
+  t.ok(scanOK, "scanner fake test ran: " .. tostring(scanErr))
+  for _, cadence in ipairs({ 300, 600, 900, 1800 }) do
+    W.inject({ settings = Providers.settings({ usage = { providers = { claude = { refresh = cadence } } } }),
+      tokens = { tokens24h = 7 }, tokenHealth = { lastSuccess = now } })
+    local threshold = math.max(900, 3 * cadence)
+    t.eq(W.tokenStatus(now + threshold), nil, "tokens fresh at cadence boundary " .. cadence)
+    t.ok(W.tokenStatus(now + threshold + 1), "tokens stale beyond cadence boundary " .. cadence)
+  end
+  W.inject({ settings = Providers.settings({}), tokens = false, tokenHealth = {} })
   local realSet, writes = hs.settings.set, 0
   local point = { x = 1950, y = 1450 }
   W.canvas = { topLeft = function(_, p) if p then point = p end; return point end }
@@ -69,12 +163,42 @@ return function(t, dir)
   t.eq(W.valueLines(P, "week", true, nil, true), nil, "a period with no numbers has no row")
   local gaps = { first = P.first, list = { all = { from = 0, value = 5000, buddy = 0, paid = 500, missing = 38 },
                                            ytd = { from = 0, value = 5, buddy = 0, missing = 1 } } }
-  t.eq(W.valueLines(gaps, "all", true, nil, true).multiple, "10.0× your plan · 38 days missing", "says when a period has holes")
+  t.eq(W.valueLines(gaps, "all", true, nil, true).multiple, "≥10.0× your plan · 38 days missing", "says when a period has holes")
   t.eq(W.valueLines(gaps, "ytd", true, nil, true).multiple, "1 day missing", "one day, on its own")
   local parts = { first = P.first, list = { all = { from = 0, value = 5000, buddy = 0, paid = 500, missing = 0, partial = 3 },
                                             ytd = { from = 0, value = 5, buddy = 0, missing = 2, partial = 3 } } }
-  t.eq(W.valueLines(parts, "all", true, nil, true).multiple, "10.0× your plan · 3 days partial", "partial days are a floor too")
-  t.eq(W.valueLines(parts, "ytd", true, nil, true).multiple, "2 days missing", "missing days come first")
+  t.eq(W.valueLines(parts, "all", true, nil, true).multiple, "≥10.0× your plan · 3 days partial", "partial days are a floor too")
+  t.eq(W.valueLines(parts, "ytd", true, nil, true).multiple, "2 days missing · 3 days partial", "both coverage counts appear")
+
+  t.eq(W.valueLines(gaps, "all", true, nil, true).figure, "≥$5,000", "missing days mark the figure as a floor")
+  t.eq(W.valueLines(parts, "all", true, nil, true).figure, "≥$5,000", "partial days mark the figure as a floor")
+  t.eq(W.valueLines(parts, "ytd", true, nil, true).figure, "≥$5.00", "mixed coverage marks the figure")
+  local currency = { list = { month = { value = 1000, paid = 150, paid_currency = "CA$" } } }
+  t.eq(W.valueLines(currency, "month", false, nil, true).multiple, "paid CA$150", "non-USD paid amount replaces the multiple")
+  currency.list.month.partial = 2
+  t.eq(W.valueLines(currency, "month", false, nil, true).multiple, "paid CA$150 · 2 days partial", "coverage does not qualify the actual payment as a floor")
+  currency.list.month.paid_currency = "mixed"
+  t.eq(W.valueLines(currency, "month", false, nil, true).multiple, "2 days partial", "mixed currency keeps coverage but hides payment and ratio")
+  currency.list.month.partial = 0
+  t.eq(W.valueLines(currency, "month", false, nil, true).multiple, nil, "mixed currency has neither payment nor ratio")
+  for _, pair in ipairs({ { 0, "0" }, { 999, "999" }, { 999.5, "1.0K" }, { 999949, "999.9K" },
+      { 999950, "1.0M" }, { 999949999, "999.9M" }, { 999950000, "1.0B" } }) do
+    t.eq(W.big(pair[1]), pair[2], "token units promote after rounding: " .. pair[1])
+  end
+  local history = W.historyRow({ fetched_at = now, plan = "pro", limits = {
+    { label = "Week", pct = 12, resets_at = now + 500 } }, credits = { { label = "Extra usage", used = 0.25 } } })
+  t.eq(history.t, now, "history timestamp unchanged")
+  t.eq(history.v.Week, 12, "history percentages unchanged")
+  t.eq(history.r.Week, now + 500, "history resets unchanged")
+  t.eq(history.p, "pro", "history carries the plan")
+  t.eq(history.x, 0.25, "history carries extra dollars")
+  t.eq(W.historyRow({ limits = {}, credits = { { label = "Extra usage", used = 0 } } }).x, 0, "zero extra dollars are retained")
+  t.eq(W.historyRow({ limits = {} }).p, nil, "old data needs no plan")
+  t.eq(W.historyRow({ limits = {} }).x, nil, "missing extra usage stays absent")
+  local readmeFile = assert(io.open(dir .. "/README.md"))
+  local readme = readmeFile:read("a"); readmeFile:close()
+  t.ok(readme:find("(time, percentages, plan name and extra-usage dollars)", 1, true), "history privacy text lists additive fields")
+  t.ok(not readme:find("time and percentages only", 1, true), "history privacy text no longer understates stored data")
 
   -- Old checks move to a second file; nothing is thrown away
   local folder = os.tmpname()
@@ -91,6 +215,87 @@ return function(t, dir)
   t.eq(read(old), '{"t":1,"v":{}}\n' .. oldLine .. "\n", "old checks are added to the old file")
   W.pruneHistory(hist, old, now)
   t.eq(read(old), '{"t":1,"v":{}}\n' .. oldLine .. "\n", "nothing new to move")
+  write(hist, oldLine .. "\n" .. newLine .. "\n")
+  local realRename = os.rename
+  local renameOK, renameErr = pcall(function()
+    os.rename = function() return nil, "rename failed" end
+    t.ok(not W.pruneHistory(hist, old, now), "rename failure reported")
+    t.eq(read(hist), oldLine .. "\n" .. newLine .. "\n", "rename failure preserves live history")
+  end)
+  os.rename = realRename
+  t.ok(renameOK, "rename fault test ran: " .. tostring(renameErr))
+  t.ok(W.pruneHistory(hist, old, now), "retry after rename succeeds")
+  t.eq(read(old), '{"t":1,"v":{}}\n' .. oldLine .. "\n", "archive append is idempotent by timestamp")
+
+  -- Write and close failures in either output must leave the live input untouched.
+  local realOpen = io.open
+  for _, target in ipairs({ hist .. ".tmp", old }) do
+    for _, fault in ipairs({ "write", "close" }) do
+      write(hist, oldLine .. "\n" .. newLine .. "\n")
+      write(old, "")
+      local faultOK, faultErr = pcall(function()
+        io.open = function(path, mode)
+          if path == target and (mode == "w" or mode == "a") then
+            return { write = function() if fault == "write" then return nil, "disk full" end return true end,
+              close = function() if fault == "close" then return nil, "close failed" end return true end }
+          end
+          return realOpen(path, mode)
+        end
+        t.ok(not W.pruneHistory(hist, old, now), target .. " " .. fault .. " failure reported")
+        t.eq(read(hist), oldLine .. "\n" .. newLine .. "\n", "failed output leaves live input intact")
+      end)
+      io.open = realOpen
+      t.ok(faultOK, "output fault test ran: " .. tostring(faultErr))
+    end
+  end
+  write(old, '{"t":1')
+  write(hist, oldLine .. "\n" .. newLine .. '\n{"t":invalid}\n')
+  t.ok(W.pruneHistory(hist, old, now), "retry after torn archive append succeeds")
+  t.eq(read(old), '{"t":1\n' .. oldLine .. "\n", "torn tail cannot swallow the retried row")
+  t.eq(read(hist), newLine .. "\n", "invalid interior JSON is excluded")
+  write(hist, oldLine .. "\n" .. newLine .. '\n{"t":invalid}\n')
+  local gap = W.historyGap(hist, now)
+  t.eq(gap and gap.from, ago(1), "gap uses newest valid history row")
+  t.eq(gap and gap.to, now, "gap ends at startup")
+  for _, seconds in ipairs({ 12 * 3600, 24 * 3600 - 1 }) do
+    write(hist, string.format('{"t":%d}\n', now - seconds))
+    t.eq(W.historyGap(hist, now), nil, "no startup notice below one day: " .. seconds)
+  end
+  write(hist, string.format('{"t":%d}\n', now - 24 * 3600))
+  t.ok(W.historyGap(hist, now), "exactly one day qualifies for a startup notice")
+  write(hist, string.format('{"t":%d}\n', now - 6 * 3600))
+  t.eq(W.historyGap(hist, now), nil, "six hours exactly is not a long gap")
+  write(hist, string.format('{"t":%d}\n', now - 60))
+  t.eq(W.historyGap(hist, now), nil, "recent history has no startup gap")
+  write(hist, "")
+  t.eq(W.historyGap(hist, now), nil, "empty history has no invented gap")
+
+  -- Startup decodes each live row once and no archive rows, even when pruning.
+  write(hist, oldLine .. "\n" .. newLine .. '\n{"t":invalid}\n')
+  write(old, oldLine .. '\n{"t": 2,"v":{}}\n')
+  local realDecode, decoded = hs.json.decode, {}
+  local startupOK, startupErr = pcall(function()
+    hs.json.decode = function(line)
+      decoded[line] = (decoded[line] or 0) + 1
+      return realDecode(line)
+    end
+    local startupGap, pruned = W.prepareHistory(hist, old, now)
+    t.ok(pruned, "shared startup history prunes successfully")
+    t.eq(startupGap and startupGap.from, ago(1), "shared startup history finds newest valid check")
+    t.eq(decoded[oldLine], 1, "aged live row decoded once despite existing archive copy")
+    t.eq(decoded[newLine], 1, "recent live row decoded once")
+    t.eq(decoded['{"t":invalid}'], 1, "invalid live row decoded once")
+    t.eq(decoded['{"t": 2,"v":{}}'], nil, "archive timestamp scan does not JSON decode")
+    t.eq(read(old), oldLine .. '\n{"t": 2,"v":{}}\n', "archive pattern prevents duplicate append")
+    t.eq(read(hist), newLine .. "\n", "shared parse retains valid recent history")
+  end)
+  hs.json.decode = realDecode
+  t.ok(startupOK, "shared startup parse test ran: " .. tostring(startupErr))
+  local torn = string.format('{"t":%d', ago(100))
+  write(old, torn)
+  write(hist, oldLine .. "\n" .. newLine .. "\n")
+  t.ok(W.pruneHistory(hist, old, now), "timestamp-only archive tail can be retried")
+  t.eq(read(old), torn .. "\n" .. oldLine .. "\n", "torn matching timestamp does not suppress the complete row")
   os.execute("rm -rf '" .. folder .. "'")
   t.eq(W.valueLines(nil, "month", true, nil, true), nil, "no periods, no row")
 

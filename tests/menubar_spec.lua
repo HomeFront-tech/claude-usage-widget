@@ -6,6 +6,8 @@ return function(t, dir)
   t.eq(MB.titleText({ pct = 41, level = "ok" }, "icon"), "", "icon-only style has no words")
   t.eq(MB.titleText(nil, "percent"), "", "no numbers yet, no words")
 
+  t.eq(MB.titleText({ pct = 41, stale = true }, "percent"), "41% old", "stale percentage is explicitly qualified")
+
   -- every square of Buddy stays on his 14 x 12 grid and off his eyes
   local onGrid, eyesClear = true, true
   for _, r in ipairs(MB.SHAPE) do
@@ -73,6 +75,23 @@ return function(t, dir)
   t.eq(W.menuUsage(now)[2].indent, 1, "limits sit under the name")
   W.inject({ data = { ok = true, fetched_at = now - 3600, limits = CLAUDE.limits } })
   t.eq(W.menuTitle(now).stale, true, "an hour-old check is stale")
+  t.ok(W.menuTitle(now).tooltip:find("last checked 1 hour ago", 1, true), "stale tooltip includes age")
+  W.inject({ data = CLAUDE, lastError = "Offline" })
+  t.eq(W.menuTitle(now).stale, false, "one failed check does not age fresh figures")
+  t.eq(MB.titleText(W.menuTitle(now), "percent"), "72%", "fresh figures omit old after failure")
+  t.ok(W.menuTitle(now).tooltip:find("last check failed: Offline", 1, true), "tooltip keeps current error")
+  W.inject({ settings = P.settings({ usage = { providers = { claude = { refresh = 1800 } } } }),
+    data = { fetched_at = now - 5400, limits = CLAUDE.limits } })
+  t.eq(W.menuTitle(now).stale, false, "failed check remains fresh at three refresh intervals")
+  t.eq(W.menuTitle(now + 1).stale, true, "failed check becomes old beyond three refresh intervals")
+  W.inject({ settings = P.settings({}), data = { fetched_at = now, limits = {
+    { label = "Week", pct = 72, resets_at = now + 600 },
+    { label = "Current session", pct = 12, resets_at = now } } } })
+  t.ok(W.menuTitle(now).stale, "a lower limit's passed reset also marks numbers old")
+  W.inject({ data = { fetched_at = now, limits = { { label = "Week", pct = 55, resets_at = now - 1 } } }, lastError = false })
+  t.ok(W.menuTitle(now).stale, "a passed reset is not a current percentage")
+  W.inject({ data = { limits = CLAUDE.limits } })
+  t.ok(W.menuTitle(now).stale and W.menuTitle(now).tooltip:find("check time unknown", 1, true), "undated saved data is marked old")
   W.inject({ data = false, lastError = "No Claude Code login found", tokens = false })
   t.eq(W.menuTitle(now), nil, "no numbers, no title")
   t.eq(titles(W.menuUsage(now)), "Claude|No Claude Code login found", "the error instead")

@@ -35,7 +35,7 @@ end
 -- t: { pct, level = "ok" | "warn" | "hot", stale } from the card's menuTitle().
 function MB.titleText(t, style)
   if style == "icon" or type(t) ~= "table" or type(t.pct) ~= "number" then return "" end
-  return string.format("%d%%", math.floor(t.pct + 0.5))
+  return string.format("%d%%", math.floor(t.pct + 0.5)) .. (t.stale and " old" or "")
 end
 
 -- The whole menu. u: the card's menuUsage() items; b: Buddy's part ({ brain, muted,

@@ -130,16 +130,24 @@ your Anthropic receipt emails (`from`/`to` are the billing period on the receipt
 ```
 
 **API value.** The card's API value line is what your Claude Code use would cost at Anthropic's API list
-prices, for the period you pick. Click it for Session (your plan's 5-hour window), Today, Week
+prices, for the period you pick. Click it for Session (when your plan reports a 5-hour limit), Today, Week
 (your plan's week), Month, Year to date or All time. It counts the same numbers as the chart's
 History tab, plus Buddy's own Claude use where the card tracks it (the same menu can leave
 that out). Only Claude Code counts: chats in the Claude app or on claude.ai leave no logs on
-your Mac.
+your Mac. If the session limit disappears, a selected Session falls back to Today.
+Missing or partial days mark the value and multiple with ≥, with both coverage counts shown.
+Token totals have their own freshness mark after three refresh intervals (at least 15 minutes) or a failed scan; plan checks do
+not refresh that clock. A scan taking more than two minutes is stopped so the next can run.
+Stale menu-bar percentages say “old”; their tooltip includes the age and any check error.
+After at least 24 hours between checks, a quiet notice explains the gap for that day.
 
 Under it, "6.4× your plan" compares that with what you paid for the same days: your
 `billing.json` receipts where you have them, otherwise the plan price you picked in the setup
-wizard (`plan_price` in `config.lua`, US dollars a month). Without either, that line stays
-hidden.
+wizard (`plan_price` in `config.lua`, US dollars a month). A declared non-US billing currency
+shows the original paid amount instead of a multiple; no currency conversion is applied.
+Periods mixing non-US receipts with US-dollar plan-price days show neither a paid amount nor a multiple.
+Older summaries without a currency keep their existing multiple. Without a paid amount,
+that line stays hidden.
 
 Below that sits a fun comparison, like "🍕 That's 71 large pepperoni pizzas". It stays put
 until the dollars have moved by about as much as that period usually varies, then Buddy's
@@ -848,7 +856,7 @@ Leave the `grok` table out and none of this happens.
   `providers.lua` lists the AIs and the rules they share, and `usage_poll.lua` runs each
   one on its own timer.
 - Each check is appended to `~/Library/Application Support/claude-usage-widget/history.jsonl`
-  (time and percentages only). The chart reads the last 90 days; older checks move to
+  (time, percentages, plan name and extra-usage dollars). The chart reads the last 90 days; older checks move to
   `history-old.jsonl` and are kept.
 - `bin/claude-tokens` reads Claude Code's logs (`~/.claude*/projects/**/*.jsonl`) and
   keeps only numbers: each reply's time, model, token counts and session. It never
