@@ -43,6 +43,46 @@ return function(t, dir)
   content, inode = "hit\nextra\n", 3
   tick()
   t.eq(#heard, 4, "a larger replacement also starts at zero")
+
+  content = content .. "h"
+  tick()
+  t.eq(#heard, 4, "an incomplete match waits for the next write")
+  content = content .. "it"
+  tick()
+  t.eq(#heard, 5, "a match split between polls reacts")
+  content = content .. " more\n"
+  tick()
+  t.eq(#heard, 5, "the already matched partial line doesn't react twice")
+  content = content .. "h"
+  tick()
+  content, inode = "it\n", 4
+  tick()
+  t.eq(#heard, 5, "rotation discards the old partial suffix")
+  content = content .. "h"
+  tick()
+  content = "it"
+  tick()
+  t.eq(#heard, 5, "truncation also discards the old partial suffix")
+
+  -- Multi-line patterns still work when a partial first line arrives separately.
+  E.start({ system_events = false, events = {
+    { log = "/fake/log", match = "Build (phase\ncomplete)", cooldown = 0 },
+  } }, function(ev) heard[#heard + 1] = ev end)
+  content = content .. "Build "
+  tick()
+  content = content .. "phase\ncomplete\n"
+  tick()
+  t.eq(#heard, 6, "a pattern may span lines in the completed fragment")
+  t.eq(heard[6] and heard[6].caps[1], "phase\ncomplete", "cross-line captures are preserved")
+
+  E.start({ system_events = false, events = {
+    { log = "/fake/log", match = "prefix.*done", cooldown = 0 },
+  } }, function(ev) heard[#heard + 1] = ev end)
+  content = content .. "prefix" .. string.rep("x", 5000)
+  tick()
+  content = content .. "done"
+  tick()
+  t.eq(#heard, 6, "an incomplete line retains at most 4 KB between polls")
   -- crashes: their apps, not the system's helpers, and not the same app all day
   t.eq(E.crashWorthIt("MacinTalkAUSP", "d1"), false, "a background helper's crash gets no line")
   t.eq(E.crashWorthIt("Safari", "d1"), true, "an app's crash gets a line")

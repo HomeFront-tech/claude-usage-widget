@@ -40,6 +40,27 @@ return function(t, dir)
   t.eq(Sel.parseKey({ "ctrl", 5 }), nil, "a list with a number in it too")
   t.eq(Sel.label({ "cmd", "ctrl", "alt" }, "r"), "⌃⌥⌘R", "the label is written the way menus write it")
 
+  -- Another copy between the two settling ticks must stay on the clipboard.
+  local tick, copied, why, restored, count = nil, "old", nil, false, 1
+  local env = setmetatable({ hs = { timer = { doEvery = function(_, cb)
+    tick = cb; return { stop = function() end }
+  end } } }, { __index = _G })
+  local race = assert(loadfile(dir .. "/selection.lua", "t", env))()
+  race.ax, race.mods = function() end, function() return false end
+  race.press = function() count, copied = 2, "selection" end
+  race.pasteboard = {
+    count = function() return count end, text = function() return copied end,
+    save = function() return {} end, restore = function() restored = true end,
+  }
+  race.get(function(text, reason) t.eq(text, nil, "a second copy isn't the selected text"); why = reason end)
+  tick()
+  count, copied = 3, "new copy"
+  tick()
+  t.eq(why, "nothing", "an ambiguous selection returns nothing")
+  t.eq(copied, "new copy", "the new clipboard contents survive")
+  t.eq(restored, false, "the old clipboard isn't restored over a newer copy")
+  t.eq(race.pending, nil, "the interrupted request releases its pending state")
+
   local results, checks = {}, {}
   local function get(name, S) S.get(function(text, why) results[name] = { text = text, why = why } end) end
 

@@ -479,6 +479,14 @@ local runs = Automations and Automations.loadRuns(Agent.dir()) or nil
 M.pendingJobs = Automations and Automations.pending(runs, hs.timer.secondsSinceEpoch()) or {}
 
 local function now() return hs.timer.secondsSinceEpoch() end
+
+-- Work started before Forget may finish, but must never repopulate the new conversation.
+function M.memoryReply(done)
+  local generation = M.memoryGeneration
+  return function(...)
+    if generation == M.memoryGeneration then return done(...) end
+  end
+end
 local function pick(list) return list[math.random(#list)] end
 local function literal(s) return (s:gsub("%%", "%%%%")) end
 
@@ -553,20 +561,22 @@ end
 -- he's saying; the bubble and the chat show a line when its turn comes, to match his words.
 -- A spoken line moves his mouth for exactly as long as the audio plays and keeps the bubble
 -- up until it ends. Of his own chatter only the newest waits, and not for long.
-local function say(text, force, quiet)
+local function say(text, force, quiet, key)
   local t = now()
-  if not text or text == "" then return end
-  if force ~= "user" and t < mutedUntil then return end
-  if QUIET_FOR < 0 and force ~= "user" then return end
-  if not force and t - lastSaid < QUIET_FOR then return end
+  if not text or text == "" then return false end
+  if force ~= "user" and t < mutedUntil then return false end
+  if QUIET_FOR < 0 and force ~= "user" then return false end
+  if not force and t - lastSaid < QUIET_FOR then return false end
   local kind = force == "user" and "answer" or "line"
-  local shown
+  local shown, rejected
+  local generation = M.memoryGeneration
   local function show()
-    if shown then return end
+    if generation ~= M.memoryGeneration or shown then return end
     shown = true
     local s = now()
     bubble, lastSaid = wrap(text), s
     M.CH:mark(text, s) -- whoever wrote it, it isn't said again for a while (chatter.lua)
+    if key then M.CH:mark(key, s) end
     bubbleUntil = s + math.min(SAY_MAX, math.max(SAY_MIN, #text * 0.075))
     talkUntil = 0 -- still until the audio starts, unless it isn't spoken
     if not quiet then Chat.said(text) end
@@ -574,17 +584,20 @@ local function say(text, force, quiet)
   Voice.speak(text, kind, {
     onTurn = show,
     onStart = function(secs)
+      if generation ~= M.memoryGeneration then return end
       show()
       local s = now()
       talkUntil, bubbleUntil = s + secs, math.max(bubbleUntil, s + secs + 0.8)
     end,
-    onEnd = function() talkUntil = now() end,
+    onEnd = function() if generation == M.memoryGeneration then talkUntil = now() end end,
     onSkip = function(dropped)
-      if dropped then return end -- its moment passed while it waited: never shown
+      if generation ~= M.memoryGeneration then return end
+      if dropped then rejected = true; return end -- never shown; an immediate rejection spends no pace
       show()
       talkUntil = now() + math.min(2.5, #text * 0.05)
     end,
   }, { key = (not force or force == "small") and "chatter" or nil, maxWait = (not force or force == "small") and 20 or nil })
+  return not rejected
 end
 
 local function doAction(name, dur)
@@ -596,8 +609,8 @@ end
 -- line is there and he hasn't just spoken, and counted against his pace (chatter.lua).
 function M.small(line, t)
   if not line or (QUIET_FOR >= 0 and t - lastSaid < QUIET_FOR) then return false end
+  if not say(line, "small") then return false end
   M.CH:spent(t)
-  say(line, "small")
   return true
 end
 
@@ -709,7 +722,7 @@ end
 local function sessionLine(s)
   local mins = s.workSince and math.floor((now() - s.workSince) / 60) or 0
   local line = M.CH:choose(M.sessionPool(s.topic, s.state, mins), now())
-  return line and fill(line, nil, { t = clip(s.topic, 26), m = tostring(mins) })
+  return line and fill(line, nil, { t = clip(s.topic, 26), m = tostring(mins) }), line
 end
 
 local function sessionDone(s, here, secs)
@@ -717,12 +730,16 @@ local function sessionDone(s, here, secs)
   local t = now()
   local vars = { t = clip(s.topic, 26), m = tostring(math.floor(secs / 60)) }
   M.sessionLineAt = t
-  if here then doAction("powerup", 1.6); return say(fill(M.CH:choose(DONE_HERE, t) or pick(DONE_HERE), nil, vars), true) end
+  if here then
+    local line = M.CH:choose(DONE_HERE, t) or pick(DONE_HERE)
+    doAction("powerup", 1.6); return say(fill(line, nil, vars), true, nil, line)
+  end
   if t - lastDone < 15 then return end
   lastDone = t
   doAction("powerup", 1.6)
   local pool = secs >= 180 and DONE_LONG or DONE_LINES
-  say(fill(M.CH:choose(pool, t) or pick(pool), nil, vars), true)
+  local line = M.CH:choose(pool, t) or pick(pool)
+  say(fill(line, nil, vars), true, nil, line)
 end
 
 -- One pass over the window list: the front window (title, centre, id) and every
@@ -854,7 +871,7 @@ local function peek(kind, byUser)
   doAction("ponder", 8)
   local about = FC.store:aboutWindow(w, BROWSERS[w.bid] or false, TITLE_RULES, os.time()) -- what it has counted for this window
   local started = Brain.quip({ kind = kind or "screen", app = w.app, title = w.title, winId = w.id, bid = w.bid,
-      facts = about, unprompted = not byUser }, function(line)
+      facts = about, unprompted = not byUser }, M.memoryReply(function(line)
     if action == "ponder" then action = nil end
     if not line then
       if byUser then
@@ -865,7 +882,7 @@ local function peek(kind, byUser)
     elseif byUser or (lastReal and lastReal.id == w.id) then -- skip it if you've moved on
       say(line, byUser and "user" or true)
     end
-  end)
+  end))
   if not started then
     if action == "ponder" then action = nil end
     if not byUser then
@@ -881,21 +898,29 @@ end
 local function sessionComment(s)
   local t = now()
   if commented[s.topic] and t - commented[s.topic] < 240 then return false end
-  if M.sessionQuiet(t) then return true end -- he said something about a session a moment ago
-  commented[s.topic] = t
+  if M.sessionQuiet(t) then return false end -- no remark means no arrival or budget spent
+  local function deliver(line, cur)
+    local key
+    if not line then line, key = sessionLine(cur) end
+    if not say(line, true, nil, key) then return false end
+    commented[s.topic] = now()
+    return true
+  end
   if Brain and not Brain.busy() and QUIET_FOR >= 0 and t >= mutedUntil then
-    local topic = s.topic
+    local topic, generation = s.topic, M.memoryGeneration
     doAction("look", 3)
     local mins = s.workSince and math.floor((t - s.workSince) / 60) or nil
     local started = Brain.quip({ kind = "session", topic = topic, state = s.state, mins = mins, unprompted = true }, function(line)
+      if generation ~= M.memoryGeneration then return end
       local cur = lastWinId and sessions[lastWinId]
-      if cur and cur.topic == topic then say(line or sessionLine(cur), true) end
+      if cur and cur.topic == topic and deliver(line, cur) then
+        M.CH:remarked(true)
+        M.CH:spent(now())
+      end
     end)
-    if not started then say(sessionLine(s), true) end
-  else
-    say(sessionLine(s), true)
+    if started then return false end -- the reply commits its own pacing when accepted
   end
-  return true
+  return deliver(nil, s)
 end
 
 -- Quiet for a while: pipe up with a look at the screen, a session update or a mood line.
@@ -913,12 +938,13 @@ local function ambient(t, bid)
   if Brain and PEEK_EVERY > 0 and t - lastPeek >= PEEK_EVERY and bid ~= HAMMERSPOON and peek("screen") then return CH:spent(t) end
   local s = lastWinId and sessions[lastWinId]
   if s and M.sessionQuiet(t) then return end
-  local line = s and math.random() < 0.6 and sessionLine(s) or nil
+  local line, key, group
+  if s and math.random() < 0.6 then line, key = sessionLine(s) end
   if not line then
     local working = 0
     for _, x in pairs(sessions) do if x.state == "work" then working = working + 1 end end
     if working >= 2 and math.random() < 0.4 and CH:fresh("claudes cooking", t) then
-      CH:mark("claudes cooking", t)
+      group = "claudes cooking"
       line = working .. " Claudes cooking at once!"
     end
   end
@@ -926,15 +952,18 @@ local function ambient(t, bid)
   if not line and mins >= 20 and moodApp and CH:fresh("a long stretch", t) then -- settled in for a long one
     local focus = CH:choose(M.FOCUS_LINES, t)
     if focus then
-      CH:mark("a long stretch", t)
+      key, group = focus, "a long stretch"
       line = fill(focus, moodApp, { m = tostring(mins) })
     end
   end
   line = line or lineFor(mood, moodApp)
   if line then
-    CH:spent(t)
-    CH:remarked(true) -- his own line is this visit's remark: no look at the window on top of it
-    return say(line, "small")
+    if say(line, "small", nil, key) then
+      if group then CH:mark(group, t) end
+      CH:spent(t)
+      CH:remarked(true) -- his own line is this visit's remark: no look on top of it
+    end
+    return
   end
   -- nothing fresh left to say about this window: a look at the screen instead, now and then
   if Brain and AI.unknown ~= false and bid ~= HAMMERSPOON and t - lastPeek >= M.LOOK_GAP and peek("screen") then CH:spent(t) end
@@ -944,7 +973,7 @@ local function tellJoke()
   local w = lastReal or {}
   doAction("blush", 1.5)
   if Brain and not Brain.private(w.app, w.title, w.bid) and Brain.quip({ kind = "joke", app = w.app, title = w.title, winId = w.id, bid = w.bid, unprompted = false },
-      function(line) say(line or fill(pick(JOKES)), "user") end) then
+      M.memoryReply(function(line) say(line or fill(pick(JOKES)), "user") end)) then
     return doAction("ponder", 6)
   end
   say(fill(Theme.line("joke") or pick(JOKES)), "user")
@@ -1570,7 +1599,7 @@ local function react(ev)
   for i, c in ipairs(ev.caps or {}) do vars[i] = c end
   local line = ev.lines and #ev.lines > 0 and fill(pick(ev.lines), nil, vars) or nil
   if ev.ai and Brain and not Brain.busy() and t >= mutedUntil then
-    local ok = Brain.quip({ kind = "event", what = fill(ev.ai, nil, vars), unprompted = true }, function(made) say(made or line, true) end)
+    local ok = Brain.quip({ kind = "event", what = fill(ev.ai, nil, vars), unprompted = true }, M.memoryReply(function(made) say(made or line, true) end))
     if ok then return end
   end
   say(line, true)
@@ -1699,7 +1728,7 @@ end
 function HC.line(kind, what, plain)
   local deliver = HC.lib.late(kind, HC.gate, function(text) say(text, true) end)
   local started = Brain and Privacy.watching() and not Brain.busy()
-    and Brain.quip({ kind = "health", what = what, unprompted = true }, function(line) deliver(line or plain) end)
+    and Brain.quip({ kind = "health", what = what, unprompted = true }, M.memoryReply(function(line) deliver(line or plain) end))
   if not started then say(plain, true) end
 end
 
@@ -1742,9 +1771,9 @@ function HC.progress(t, bid)
   local what = Health:progress(os.time(), function() return HC.busy(cur.bid, cur.title) end)
   if not what then return false end
   local deliver = HC.lib.late("progress", HC.gate, function(text) say(text, true) end)
-  return Brain.quip({ kind = "health", what = what, unprompted = true }, function(line)
+  return Brain.quip({ kind = "health", what = what, unprompted = true }, M.memoryReply(function(line)
     if line then deliver(line) end
-  end) == true
+  end)) == true
 end
 
 -- Food or fitness in the front window's title; needs watching on, skips private windows and
@@ -1768,7 +1797,7 @@ if NC then
   FORGET_STORES[#FORGET_STORES + 1] = NC.store
   function NC.deliver(n)
     Chat.post("assistant", n.text)
-    if #NC.queue < 5 then NC.queue[#NC.queue + 1] = { line = n.bubble or n.text:match("^[^\n]+"), mood = n.mood, at = now() } end
+    if #NC.queue < 5 then NC.queue[#NC.queue + 1] = { line = n.bubble or n.text:match("^[^\n]+"), mood = n.mood, at = now(), generation = M.memoryGeneration } end
     if n.telegram and Telegram and Telegram.running() then Telegram.send(n.text) end
   end
   function NC.poll()
@@ -1776,6 +1805,7 @@ if NC then
     local t = now()
     if #NC.queue == 0 or t < bubbleUntil then return end
     local b = table.remove(NC.queue, 1)
+    if b.generation ~= M.memoryGeneration then return end
     local g = HC.gate() -- muted or busy now: skip the bubble; the chat and Telegram have it
     if t - b.at > 600 or g.muted or g.busy then return end
     say(b.line, true, true) -- quiet: the chat already has it in full
@@ -1792,31 +1822,45 @@ end
 -- One line about the two windows you keep going between: from the brain when there is one
 -- (it gets both names and guesses the job), else a plain one.
 function M.workflowLine(wf, t)
+  local gate = HC.gate()
+  if gate.busy or not gate.watching then return end
+  local pending = M.workflowPending
+  if pending and pending.id == wf.id and pending.generation == M.memoryGeneration then return end
   local CH = M.CH
   local times, days = CH:known(wf)
   local mins = math.floor((t - wf.since) / 60)
   local twins = wf.a.group == "claude-code" and wf.b.group == "claude-code"
   local pool = twins and M.WF_LINES.twins or mins >= 15 and M.WF_LINES.long or times >= 3 and M.WF_LINES.usual
     or M.WF_LINES.new
-  local plain = CH:choose(pool, t) or CH:choose(M.WF_LINES.new, t)
-  plain = plain and fill(plain, nil, { clip(wf.a.label or "this", 16), clip(wf.b.label or "that", 16), m = tostring(mins) })
-  CH:workflowSaid(t)
-  CH:spent(t)
-  doAction("look", 3)
-  if Brain and not Brain.busy() and QUIET_FOR >= 0 and t >= mutedUntil then
+  local key = CH:choose(pool, t) or CH:choose(M.WF_LINES.new, t)
+  local plain = key and fill(key, nil, { clip(wf.a.label or "this", 16), clip(wf.b.label or "that", 16), m = tostring(mins) })
+  local generation = M.memoryGeneration
+  local function deliver(line)
+    if M.workflowPending == pending then M.workflowPending = nil end
+    local current = HC.gate()
+    if generation ~= M.memoryGeneration or current.busy or not current.watching then return end
+    local cur = CH:workflow(now())
+    if not cur or cur.id ~= wf.id then return end
+    if say(line or plain, "small", nil, not line and key or nil) then
+      CH:workflowSaid(now())
+      CH:spent(now())
+      doAction("look", 3)
+    end
+  end
+  if Brain and not Brain.busy() then
     local function side(x) -- "Mail (window: Inbox)", or a session by its name
       if x.group == "claude-code" then return "a Claude Code session called \"" .. clip(x.label or "Claude Code", 60) .. "\"" end
       local title = M.titles[x.key]
       return (x.label or "a window") .. (title and title ~= "" and title ~= x.label and (" (window: " .. clip(title, 60) .. ")") or "")
     end
+    pending = { id = wf.id, generation = generation }
+    M.workflowPending = pending
     local started = Brain.quip({ kind = "workflow", a = side(wf.a), b = side(wf.b), mins = mins, flips = wf.flips,
-      times = times, days = days, unprompted = true }, function(line)
-      local cur = CH:workflow(now())
-      if cur and cur.id == wf.id then say(line or plain, "small") end -- skip it if you've moved on
-    end)
+      times = times, days = days, unprompted = true }, deliver)
     if started then return end
+    if M.workflowPending == pending then M.workflowPending = nil end
   end
-  say(plain, "small")
+  deliver(nil)
 end
 
 -- Words for where you are (the look has changed already). Nothing the moment you land: a
@@ -2763,12 +2807,16 @@ local function tgVoice(fileId, replyTo, m)
   if why then return M.tgSend(m, "I can't listen to voice notes yet. " .. why) end
   local tmp = hs.fs.temporaryDirectory() or "/tmp/"
   if tmp:sub(-1) ~= "/" then tmp = tmp .. "/" end
-  local file = string.format("%sclaude-buddy-tg-%d.oga", tmp, math.floor(now() * 1000))
+  M.tgMediaSerial = (M.tgMediaSerial or 0) + 1
+  local file = string.format("%sclaude-buddy-tg-%d-%d.oga", tmp, math.floor(now() * 1000), M.tgMediaSerial)
   Telegram.typing(true)
+  local generation = M.memoryGeneration
   Telegram.download(fileId, file, function(path, err)
+    if generation ~= M.memoryGeneration then if path then os.remove(path) end; return end
     if not path then Telegram.typing(false); return M.tgSend(m, err) end
     tgDictate.file(path, function(text, missed)
       os.remove(path)
+      if generation ~= M.memoryGeneration then return end
       Telegram.typing(false)
       if not text then return M.tgSend(m, missed or "Didn't catch that.") end
       Telegram.send("🎙 " .. text, nil, { thread = m.thread })
@@ -2781,15 +2829,19 @@ function M.tgPhoto(m)
   if not Brain then return M.tgSend(m, "I need a brain to look at photos. Pick one in my setup (Option-click me on the Mac).") end
   -- Hold later updates at the gateway until this download has entered the chat queue.
   M.tgMediaPending = M.tgMediaPending + 1
+  local generation = M.memoryGeneration
   local function ready(text, err)
+    if generation ~= M.memoryGeneration then return end
     if text then tgText(text, m.reply_to, m) else M.tgSend(m, err) end
     M.tgMediaPending = M.tgMediaPending - 1
     M.tgRelease()
   end
   local tmp = hs.fs.temporaryDirectory() or "/tmp/"
   if tmp:sub(-1) ~= "/" then tmp = tmp .. "/" end
-  local path = tmp .. "buddy-photo-" .. tostring(math.floor(now() * 1000)) .. ".img"
+  M.tgMediaSerial = (M.tgMediaSerial or 0) + 1 -- old cleanup must never remove a newer download
+  local path = string.format("%sbuddy-photo-%d-%d.img", tmp, math.floor(now() * 1000), M.tgMediaSerial)
   Telegram.download(m.photo, path, function(saved, err)
+    if generation ~= M.memoryGeneration then if saved then os.remove(saved) end; return end
     if not saved then return ready(nil, err) end
     local ok, data = pcall(function()
       local image = hs.image.imageFromPath(saved)
@@ -3081,7 +3133,7 @@ function TK.endedSoon(name)
   TK.endedNames = TK.endedNames or {}
   TK.endedNames[#TK.endedNames + 1] = name
   if TK.endedTimer then TK.endedTimer:stop() end
-  TK.endedTimer = hs.timer.doAfter(1.5, function()
+  TK.endedTimer = hs.timer.doAfter(1.5, M.memoryReply(function()
     local names = TK.endedNames or {}
     TK.endedNames, TK.endedTimer = nil, nil
     if #names == 0 then return end
@@ -3092,7 +3144,7 @@ function TK.endedSoon(name)
     end
     Chat.post("assistant", text)
     say(line, "user", true)
-  end)
+  end))
 end
 
 -- An update from a session (tasks.lua's poll): in the chat and the bubble, and on Telegram
@@ -3224,9 +3276,9 @@ function M.start()
   if Privacy.willLook({ brain = Brain ~= nil, watching = Privacy.watching(), auto = CFG.auto_reactions == true,
         health = Health ~= nil }) and not hs.settings.get("claudeBuddy.toldWatching") then
     hs.settings.set("claudeBuddy.toldWatching", true)
-    M.toldTimer = hs.timer.doAfter(8, function()
+    M.toldTimer = hs.timer.doAfter(8, M.memoryReply(function()
       say("Heads up: I peek at your screen now and then to learn. Right-click me to pause.", "user")
-    end)
+    end))
   end
   if not hs.fs.attributes(DIR .. "/config.lua") and not hs.settings.get("claudeBuddy.setupSeen") then
     M.setupTimer = hs.timer.doAfter(3, function() M.setup(true) end) -- first run
@@ -3443,6 +3495,12 @@ M.chat = function() openChat() end
 M.forget = function()
   M.memoryGeneration = (M.memoryGeneration or 0) + 1
   tgWaiting, tgBusy = {}, false
+  M.tgHeld, M.tgMediaPending, M.titles = {}, 0, {}
+  if NC then NC.queue = {} end
+  if TK.endedTimer then TK.endedTimer:stop(); TK.endedTimer = nil end
+  TK.endedNames = nil
+  Voice.stopSpeech()
+  bubble, bubbleUntil, talkUntil = nil, 0, 0
   if Telegram then Telegram.typing(false) end
   if M.tgNotesTimer then M.tgNotesTimer:stop(); M.tgNotesTimer = nil end
   Privacy.forget({ brain = Brain, chat = Chat, stores = FORGET_STORES })

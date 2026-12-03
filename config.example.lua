@@ -251,8 +251,8 @@ return {
   -- Replace what the buddy says in a mood. " {name}" becomes your name, "%s" the app name.
   -- Besides the moods: click (a click with no brain), joke, shake, dizzy, grumpy (shaken
   -- a few times), fresh (your usage just reset), workflow (you keep going back and forth
-  -- between two windows: %1 and %2 are their names, %m the minutes so far) and focus (a
-  -- long stretch in one app: %s and %m). An empty list keeps the built-in lines.
+  -- between two windows, first-time lines only: %1 and %2 are their names, %m the minutes
+  -- so far) and focus (a long stretch in one app: %s and %m). An empty list keeps the built-in lines.
   lines = {
     proud = { "Hey, that's us!", "Ship it, team!" },
     shake = { "Easy, I'm not a snow globe!", "Put me down, {name}!" },
