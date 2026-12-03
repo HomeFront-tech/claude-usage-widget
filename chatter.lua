@@ -63,7 +63,7 @@ end
 
 -- One of the lines not said lately, or nil when they all were. keyOf(line) names a line for
 -- the memory (a template without its blanks, say); the line itself by default. The pick is
--- remembered right away.
+-- committed by the caller only when the line is actually accepted.
 function D:choose(list, t, keyOf)
   local open = {}
   for _, line in ipairs(list or {}) do
@@ -71,7 +71,6 @@ function D:choose(list, t, keyOf)
   end
   if #open == 0 then return nil end
   local line = open[self.random(#open)]
-  self:mark(keyOf and keyOf(line) or line, t)
   return line
 end
 
@@ -128,8 +127,8 @@ function D:visit(key, label, t, group, glabel)
     return "same"
   end
   if cur then
-    self.left[cur.key] = cur.to
     if cur.to - cur.from >= PASS then
+      self.left[cur.key] = cur.to
       local last = self.trail[#self.trail]
       if last and last.key == cur.key then last.to, last.label = cur.to, cur.label -- only passed through something
       else self.trail[#self.trail + 1] = cur end

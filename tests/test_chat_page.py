@@ -73,7 +73,11 @@ function el(id) {
   const e = { id, className: "", textContent: "", innerHTML: "", value: "", placeholder: id === "text" ? "Talk to me…" : "",
     style: {}, dataset: {}, classList: { toggle() {} }, offsetHeight: 20, clientHeight: 18, scrollHeight: 20,
     scrollTop: 0, selectionStart: 0, selectionEnd: 0, listeners: {}, children: [],
-    appendChild(c) { this.children.push(c); }, insertBefore(c) { this.children.push(c); },
+    appendChild(c) { c.parentNode = this; this.children.push(c); },
+    insertBefore(c, before) { c.parentNode = this; const i = this.children.indexOf(before);
+      this.children.splice(i < 0 ? this.children.length : i, 0, c); },
+    get firstChild() { return this.children[0]; },
+    remove() { const p = this.parentNode; if (p) p.children.splice(p.children.indexOf(this), 1); },
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     fire(type, ev) { for (const fn of this.listeners[type] || []) fn(ev || {}); },
     focus() {}, setRangeText() {}, getContext() { return { fillRect() {} }; },
@@ -83,14 +87,19 @@ function el(id) {
 const els = {};
 globalThis.window = globalThis;
 globalThis.innerHeight = 400;
-globalThis.addEventListener = () => {};
+const windowListeners = {}, documentListeners = {};
+const listen = (target, type, fn) => (target[type] = target[type] || []).push(fn);
+const fireWindow = (type) => { for (const fn of windowListeners[type] || []) fn(); };
+let focused = true;
+globalThis.addEventListener = (type, fn) => listen(windowListeners, type, fn);
 globalThis.webkit = { messageHandlers: { buddy: { postMessage: (m) => posted.push(m) } } };
 globalThis.document = {
   getElementById: (id) => (els[id] = els[id] || el(id)),
   createElement: () => el(""),
   querySelector: () => el("header"),
   querySelectorAll: () => [],
-  addEventListener() {},
+  addEventListener: (type, fn) => listen(documentListeners, type, fn),
+  hasFocus: () => focused,
 };
 """
 
@@ -142,6 +151,83 @@ console.log(JSON.stringify(results));
 
 
 class PageBehaviour(unittest.TestCase):
+    def run_page(self, checks, before=""):
+        init = json.dumps({"history": [], "dictation": True, "grow": 160})
+        script = PAGE.split("<script>", 1)[1].rsplit("</script>", 1)[0].replace("/*__INIT__*/null", init)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "page.js"
+            path.write_text(HARNESS + before + script + checks + "\nprocess.exit(0);\n", encoding="utf-8")
+            out = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout.strip().splitlines()[-1])
+
+    @unittest.skipUnless(shutil.which("node"), "node isn't installed")
+    def test_hold_timer_cannot_outlive_focus_close_or_submit(self):
+        r = self.run_page(r"""
+const box = els.text, key = { code: "Space", key: " ", preventDefault() {} };
+const listens = () => posted.filter(m => m.type === "listen").length;
+box.fire("keydown", key);
+advance(100); focused = false; fireWindow("blur"); advance(300);
+const results = { blur: listens(), blurSpace: box.value };
+focused = true; box.fire("keydown", key); focused = false; advance(300);
+results.unfocusedCallback = listens();
+focused = true; box.fire("keydown", key); els.close.onclick(); advance(300);
+results.close = listens();
+box.fire("keydown", key); for (const fn of documentListeners.keydown) fn({ key: "Escape" }); advance(300);
+results.escape = listens();
+box.fire("keydown", key); els.form.requestSubmit(); advance(300);
+results.emptySubmit = listens();
+box.value = "typed"; box.fire("keydown", key); els.form.requestSubmit(); advance(300);
+results.submit = listens();
+box.fire("keydown", key); fireWindow("pagehide"); advance(300);
+results.pagehide = listens();
+box.fire("keydown", key); advance(300); results.held = listens();
+fireWindow("blur"); results.stop = posted.filter(m => m.type === "stop").length;
+console.log(JSON.stringify(results));
+""", before=r"""
+let clock = 0, timerId = 0;
+const timers = new Map();
+globalThis.setTimeout = (fn, delay) => { timers.set(++timerId, { fn, at: clock + delay }); return timerId; };
+globalThis.clearTimeout = (id) => timers.delete(id);
+function advance(ms) { clock += ms; for (const [id, timer] of [...timers]) {
+  if (timer.at <= clock && timers.delete(id)) timer.fn();
+} }
+""")
+        for key in ("blur", "unfocusedCallback", "close", "escape", "emptySubmit", "submit", "pagehide"):
+            self.assertEqual(r[key], 0, key)
+        self.assertEqual(r["blurSpace"], "", "a cancelled tap inserts no space")
+        self.assertEqual(r["held"], 1)
+        self.assertEqual(r["stop"], 1, "blur still stops an established recording")
+
+    @unittest.skipUnless(shutil.which("node"), "node isn't installed")
+    def test_history_keeps_300_messages_and_no_dangling_dates(self):
+        r = self.run_page(r"""
+Object.defineProperty(els.log, "scrollHeight", { get() { return this.children.length * 20; } });
+els.text.value = "unfinished input";
+for (let i = 0; i < 10000; i++) window.add({ role: i % 2 ? "user" : "assistant",
+  said: !(i % 2), content: "line " + i, at: 2000 + i * 2000 });
+const messages = els.log.children.filter(c => c.className !== "hint" && c.className !== "dots");
+const results = { messages: messages.length, nodes: els.log.children.length,
+  first: els.log.firstChild.textContent, last: messages[messages.length - 1].textContent,
+  input: els.text.value };
+els.log.scrollTop = 1000; els.log.fire("scroll");
+window.add({ role: "assistant", said: true, content: "next", at: 20002000 });
+results.scroll = els.log.scrollTop;
+window.clearHistory();
+for (let i = 0; i < 350; i++) window.add({ role: "assistant", content: "fresh " + i });
+results.afterForget = els.log.children.filter(c => c.className === "msg assistant").length;
+results.freshFirst = els.log.firstChild.textContent;
+console.log(JSON.stringify(results));
+""")
+        self.assertEqual(r["messages"], 300)
+        self.assertLessEqual(r["nodes"], 600, "at most one separator per retained message plus typing indicator")
+        self.assertEqual(r["first"], "line 9700", "the oldest separator leaves with its message")
+        self.assertEqual(r["last"], "line 9999")
+        self.assertEqual(r["input"], "unfinished input")
+        self.assertEqual(r["scroll"], 960, "removing two rows keeps the same visible content")
+        self.assertEqual(r["afterForget"], 300)
+        self.assertEqual(r["freshFirst"], "fresh 50", "Forget also resets the pruning list")
+
     @unittest.skipUnless(shutil.which("node"), "node isn't installed")
     def test_bubble_lines_are_asides_and_the_session_card_folds_its_brief(self):
         init = json.dumps({"title": "Preview", "history": [], "thinking": False, "dictation": True, "grow": 160})

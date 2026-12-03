@@ -108,6 +108,8 @@ const INIT = /*__INIT__*/null || { title: "Preview", history: [], thinking: fals
 const $ = (id) => document.getElementById(id);
 const post = (msg) => { try { window.webkit.messageHandlers.buddy.postMessage(msg); } catch (e) { console.log(msg); } };
 const log = $("log");
+const rendered = [];
+let stuck = true; // the conversation shows its newest line
 const dots = document.createElement("div");
 dots.className = "dots";
 dots.innerHTML = "<i></i><i></i><i></i>";
@@ -144,6 +146,7 @@ function card(d, c) {
 }
 // m.said: a line from its speech bubble, which doesn't answer anything you're waiting on
 function add(m) {
+  const top = log.scrollTop;
   stamp(m.at || Date.now() / 1000);
   const d = document.createElement("div");
   d.className = m.role === "note" ? "note" : m.said ? "aside"
@@ -152,13 +155,25 @@ function add(m) {
   if (c) card(d, c); else d.textContent = m.content;
   if (m.role === "task") d.dataset.name = "Claude Code · " + (m.name || "session");
   log.insertBefore(d, dots);
+  rendered.push(d);
+  const height = log.scrollHeight;
+  if (rendered.length > 300) {
+    rendered.shift();
+    // Drop the oldest message and any timestamp left before the retained history.
+    while (log.firstChild !== rendered[0]) log.firstChild.remove();
+  }
   if (!m.said && m.role !== "note") thinking(false);
-  log.scrollTop = log.scrollHeight;
+  log.scrollTop = stuck ? log.scrollHeight : Math.max(0, top - (height - log.scrollHeight));
 }
 function thinking(on) {
   dots.classList.toggle("on", !!on);
   log.scrollTop = log.scrollHeight;
 }
+window.clearHistory = () => {
+  rendered.length = 0;
+  lastAt = 0;
+  while (log.firstChild && log.firstChild !== dots) log.firstChild.remove();
+};
 window.add = add;
 window.thinking = thinking;
 
@@ -176,7 +191,7 @@ const input = $("text"), form = $("form"), PLACEHOLDER = input.placeholder, HOLD
 // toEnd keeps the newest words in view while you talk.
 const LOG_MIN = 96; // px of the conversation left in view (about two lines)
 if (!INIT.base) INIT.base = window.innerHeight; // (the window hasn't grown yet)
-let oneLine = 0, sentGrow = 0, stuck = true; // stuck: the conversation shows its newest line
+let oneLine = 0, sentGrow = 0;
 function grow(toEnd) {
   input.style.height = "0px"; // so scrollHeight is the words' own height
   const chrome = input.offsetHeight - input.clientHeight; // the borders
@@ -220,6 +235,8 @@ input.addEventListener("input", () => {
 });
 // holding: space is held and the recorder is on (mic is "rec" for live words too)
 let holdTimer = null, holding = false, mic = "off"; // off | rec | busy
+function clearHold() { clearTimeout(holdTimer); holdTimer = null; }
+function closePanel() { clearHold(); post({ type: "close" }); }
 if (INIT.dictation) $("hint").textContent += " Hold space to talk.";
 function typeSpace() { input.setRangeText(" ", input.selectionStart, input.selectionEnd, "end"); }
 // live voice chat (null | "live" | "hold" | "dump"): "okay Buddy" opened it and it stays open
@@ -261,14 +278,18 @@ input.addEventListener("keydown", (e) => {
   if (live && !holding) return;
   e.preventDefault();
   if (e.repeat || holdTimer || holding) return;
-  holdTimer = setTimeout(() => { holdTimer = null; holding = true; setMic("rec"); post({ type: "listen" }); }, HOLD_MS);
+  holdTimer = setTimeout(() => {
+    holdTimer = null;
+    if (!document.hasFocus()) return;
+    holding = true; setMic("rec"); post({ type: "listen" });
+  }, HOLD_MS);
 });
 input.addEventListener("keyup", (e) => {
   if (e.code !== "Space") return;
   if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; typeSpace(); }
   else if (holding) { holding = false; stopListening(); }
 });
-window.addEventListener("blur", () => { if (holding) { holding = false; stopListening(); } });
+window.addEventListener("blur", () => { clearHold(); if (holding) { holding = false; stopListening(); } });
 // "okay Buddy": the spoken words go after anything you'd typed (voiceFrom: where they start).
 // "send" posts the whole box as a message said out loud (v.dump: a whole brain dump).
 // "dump": a brain dump started, or came back from a "hold"; v.text is all of it so far.
@@ -369,6 +390,7 @@ window.heard = (r) => {
 // Return (or Send) during a brain dump sends all of it, as a brain dump.
 form.onsubmit = (e) => {
   e.preventDefault();
+  clearHold();
   const text = $("text").value.trim();
   if (!text) return;
   add({ role: "user", content: text });
@@ -383,7 +405,8 @@ form.onsubmit = (e) => {
   $("text").value = "";
   grow();
 };
-$("close").onclick = () => post({ type: "close" });
+$("close").onclick = closePanel;
+window.addEventListener("pagehide", clearHold);
 // Drag the panel by its header; Hammerspoon moves the window. preventDefault keeps the text box focused.
 document.querySelector("header").addEventListener("mousedown", (e) => {
   if (e.button !== 0 || e.target.closest("#close")) return;
@@ -403,7 +426,7 @@ window.addEventListener("resize", () => { grow(); if (stuck) log.scrollTop = log
 // After you resize the panel, Hammerspoon sends the box its new room to grow (px) and the
 // window's new height before growing.
 window.setGrow = (n, base) => { INIT.grow = Math.max(0, Number(n) || 0); if (Number(base) > 0) INIT.base = Number(base); grow(); };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") post({ type: "close" }); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); });
 if (INIT.draft) {
   input.value = INIT.draft;
   draftShown = true;

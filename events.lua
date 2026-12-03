@@ -103,7 +103,7 @@ local function tailer(rules)
   for _, r in ipairs(rules) do
     local path = expand(r.log)
     local a = hs.fs.attributes(path)
-    logs[#logs + 1] = { rule = r, path = path, offset = a and a.size or 0, dev = a and a.dev, ino = a and a.ino }
+    logs[#logs + 1] = { rule = r, path = path, offset = a and a.size or 0, dev = a and a.dev, ino = a and a.ino, tail = "" }
   end
   return hs.timer.doEvery(3, function()
     for _, l in ipairs(logs) do
@@ -111,19 +111,27 @@ local function tailer(rules)
       local size = a and a.size or 0
       if size < l.offset or (a and (a.dev ~= l.dev or a.ino ~= l.ino)) then
         l.offset = 0 -- a replacement can be as large as the old log
+        l.tail = ""
       end
       l.dev, l.ino = a and a.dev, a and a.ino
       if size > l.offset then
         local fh = io.open(l.path, "r")
         if fh then
-          fh:seek("set", math.max(l.offset, size - 65536))
-          local chunk = fh:read(size - l.offset) or ""
+          local from = math.max(l.offset, size - 65536)
+          if from > l.offset then l.tail = "" end -- skipped bytes can't complete the old fragment
+          fh:seek("set", from)
+          local chunk = l.tail .. (fh:read(size - from) or "")
           fh:close()
           l.offset = size
           local caps = { chunk:match(l.rule.match) }
+          local consumed = 0
           if #caps > 0 then
             fire("log:" .. l.rule.log .. l.rule.match, l.rule, { caps = caps, text = chunk }, l.rule.cooldown)
+            local _, ending = chunk:find(l.rule.match)
+            consumed = ending or 0 -- don't replay a match in the retained partial line
           end
+          local unfinished = chunk:sub(consumed + 1):match("([^\n]*)$") or ""
+          l.tail = unfinished:sub(-4096)
         end
       end
     end

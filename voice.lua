@@ -253,6 +253,12 @@ function V.turns(opts)
     phase, wakeUtt, nextUtt, rest, deadline, carry = "idle", nil, nil, nil, nil, nil
   end
 
+  local function dropOne(self, actions)
+    self.taken = math.max(self.taken or 0, self.lastUtt)
+    if phase ~= "idle" then actions[#actions + 1] = action("nothing") end
+    reset() -- an interrupted question needs a fresh wake, even after the mic is free
+  end
+
   -- A live chat starts here (the wake word with live on, or a brain dump with it off).
   local function goLive(self, ev, t, actions, forDump)
     reset()
@@ -285,6 +291,7 @@ function V.turns(opts)
       self.busy = ev.on and true or false
       if not self.busy then self.busyOffAt = t end
       if self.live then actions[1] = { "hold", on = self.busy } end -- another app has the mic
+      if self.busy and not self.live then dropOne(self, actions) end
       return actions
     end
     if type(ev.utt) == "number" and ev.utt > self.lastUtt then self.lastUtt = ev.utt end
@@ -296,6 +303,12 @@ function V.turns(opts)
     end
     if ev.ev == "start" then startAt[ev.utt] = t end
     if self.live and (ev.ev == "words" or ev.ev == "end") then return self:liveEvent(ev, t, actions) end
+    if not self.live and (self.busy or (self.busyOffAt and startAt[ev.utt]
+        and self.busyOffAt >= startAt[ev.utt] - 0.5)) then
+      dropOne(self, actions)
+      if ev.ev == "end" then startAt[ev.utt] = nil end
+      return actions
+    end
     if ev.ev == "start" then
       if phase == "waiting" then
         phase, nextUtt, deadline = "capture", ev.utt, nil

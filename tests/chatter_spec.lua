@@ -13,7 +13,11 @@ return function(t, dir)
   local d = new()
   local pool = { "one", "two", "three" }
   local got = {}
-  for i = 1, 3 do got[i] = d:choose(pool, T0 + i) end
+  for i = 1, 3 do
+    got[i] = d:choose(pool, T0 + i)
+    t.ok(d:fresh(got[i], T0 + i), "choosing leaves the line fresh until delivery")
+    d:mark(got[i], T0 + i)
+  end
   table.sort(got)
   t.eq(table.concat(got, " "), "one three two", "three picks from three lines are three different lines")
   t.eq(d:choose(pool, T0 + 10), nil, "with every line said lately it says nothing")
@@ -110,6 +114,12 @@ return function(t, dir)
   kind = stay(d, "mail", "Mail", at + 400, 20)
   t.eq(kind, "arrival", "back after more than three minutes away counts as arriving again")
 
+  d = new()
+  d:visit("a", "A", T0)
+  d:visit("b", "B", T0 + 1)
+  d:visit("a", "A", T0 + 10)
+  t.eq(d:settled(T0 + 13), "arrival", "a one-second first visit does not turn a later arrival into a return")
+
   -- the ambient wait starts over on a real arrival, not on a return
   d = new()
   _, _, at = stay(d, "a", "A", T0, 10)
@@ -166,14 +176,14 @@ return function(t, dir)
   -- slow switching isn't a workflow; private windows never are
   d = new()
   at = T0
-  for _ = 1, 3 do
+  for visit = 1, 3 do
     _, _, at = stay(d, "a", "A", at, 10); at = at + 400
     _, _, at = stay(d, "b", "B", at, 10); at = at + 400
   end
   t.eq(d:workflow(at), nil, "the same two windows minutes apart are not one job")
   d = new()
   at = T0
-  for _ = 1, 3 do
+  for visit = 1, 3 do
     _, _, at = stay(d, Chatter.PRIVATE, nil, at, 10)
     _, _, at = stay(d, "b", "B", at, 10)
   end
@@ -182,7 +192,7 @@ return function(t, dir)
   -- three windows in rotation is not a pair
   d = new()
   at = T0
-  for _ = 1, 2 do
+  for visit = 1, 2 do
     _, _, at = stay(d, "a", "A", at, 10)
     _, _, at = stay(d, "b", "B", at, 10)
     _, _, at = stay(d, "c", "C", at, 10)
@@ -193,7 +203,7 @@ return function(t, dir)
   local path = t.tmpdir() .. "/learn/workflows-" .. hs.host.uuid() .. ".json"
   d = new({ path = path })
   at = T0
-  for _ = 1, 2 do
+  for visit = 1, 2 do
     _, _, at = stay(d, "win:1", "Fix the login page", at, 10, "claude-code", "Claude Code")
     _, _, at = stay(d, "localhost", "Localhost", at, 10)
   end
@@ -234,7 +244,7 @@ return function(t, dir)
   -- two Claude Code sessions: the same group twice is still a pair
   d = new()
   at = T0
-  for _ = 1, 2 do
+  for visit = 1, 2 do
     _, _, at = stay(d, "win:1", "One", at, 10, "claude-code", "Claude Code")
     _, _, at = stay(d, "win:2", "Two", at, 10, "claude-code", "Claude Code")
   end
@@ -245,7 +255,7 @@ return function(t, dir)
   d = new()
   d.watching = false
   at = T0
-  for _ = 1, 3 do
+  for visit = 1, 3 do
     _, _, at = stay(d, "a", "A", at, 10)
     kind, _, at = stay(d, "b", "B", at, 10)
   end
@@ -254,7 +264,7 @@ return function(t, dir)
   t.eq(kind, "return", "a window you were just in is still a return")
   d = new()
   at = T0
-  for _ = 1, 2 do
+  for visit = 1, 2 do
     _, _, at = stay(d, "a", "A", at, 10)
     _, _, at = stay(d, "b", "B", at, 10)
   end
