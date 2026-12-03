@@ -356,18 +356,24 @@ class AuditPeriodsTest(unittest.TestCase):
         self.assertEqual(cli.unpriced_total(records), {"tokens": 100, "models": ["new-model"]})
         self.assertEqual(cli.unpriced_total(records, utc_day("2026-09-02")), {"tokens": 0, "models": []})
 
-    def test_currency_follows_paid_even_with_fallback_days(self):
+    def test_currency_tracks_receipt_and_fallback_days(self):
         with tz("UTC"):
             start, end = utc_day("2026-10-01"), utc_day("2026-10-03")
-            for currency in ("USD", "CAD", "CA$", None):
+            for currency in ("$", "US$", "USD", "CAD", "CA$", None):
                 billing = {"charges": [{"from": "2026-10-01", "to": "2026-10-02", "amount": 2}]}
                 if currency is not None:
                     billing["currency"] = currency
-                paid = cli.paid_between(billing, 31, start, end)
-                self.assertEqual(paid, {"paid": 3, "paid_currency": currency or "$"})
-                periods = cli.periods(hourly(start, 1, 4), None, None, billing, 31, end, None, None)
-                for row in periods["list"].values():
-                    self.assertEqual(row["paid_currency"], currency or "$")
+                expected = "mixed" if currency in ("CAD", "CA$") else "$"
+                for left, right, amount, label in ((start, start + 86400, 2, currency or "$"),
+                                                   (start + 86400, end, 1, "$"),
+                                                   (start, end, 3, expected)):
+                    with self.subTest(currency=currency, start=left, end=right):
+                        self.assertEqual(cli.paid_between(billing, 31, left, right),
+                                         {"paid": amount, "paid_currency": label})
+                        periods = cli.periods(hourly(left, 1, 4), None, None, billing, 31, right, None, None)
+                        self.assertEqual(periods["list"]["all"]["paid_currency"], label)
+                self.assertEqual(cli.paid_between(billing, None, start, end),
+                                 {"paid": 2, "paid_currency": currency or "$"})
             self.assertEqual(cli.paid_between(None, None, start, end), {"paid": None, "paid_currency": "$"})
 
 
@@ -389,22 +395,27 @@ class PriceTableTest(unittest.TestCase):
             for name in names:
                 model = "claude-" + name
                 checked.add(model)
-                for suffix in ("", "-20261001", "[1m]"):
+                for suffix in ("", "-20261001", "@20261001", "[1m]", "@20261001[1m]"):
                     with self.subTest(model=model + suffix):
                         self.assertEqual(cli.price_for(model + suffix), rates)
                         self.assertAlmostEqual(cli.usage_cost(model + suffix, 0, 0, 0, 10_000, 0), rates[2] / 100)
         self.assertEqual(checked, set(cli.PRICES))
-        for model in ("claude-opus-4-99", "claude-opus-4-10", "claude-sonnet-5-50", "new-model"):
+        for model in ("claude-opus-4-99", "claude-opus-4-10", "claude-sonnet-5-50", "new-model",
+                      "claude-sonnet-4-5@2026100", "claude-sonnet-4-5@202610010"):
             self.assertIsNone(cli.price_for(model))
 
-    def test_saved_session_cache_default_and_reported_cost(self):
-        for reported in (None, 0, 4.25):
-            with self.subTest(reported=reported):
-                usage = {"cacheCreationInputTokens": 1000, "costUSD": reported}
-                cfg = {"projects": {"project": {"lastSessionId": "session1", "lastModelUsage": {MODEL: usage}}}}
-                hours = {}
-                cli.saved_session(cfg, hours, set(), {}, {"session1": HOUR}, set())
-                self.assertEqual(hours[HOUR]["m"][MODEL][5], .005 if reported is None else reported)
+    def test_saved_session_cache_estimate_and_reported_cost(self):
+        for logged_cost, expected in ((None, .008), (.005, .005), (.0065, .0065), (.008, .008)):
+            for reported in (None, 0, 4.25):
+                with self.subTest(logged_cost=logged_cost, reported=reported):
+                    usage = {"cacheCreationInputTokens": 1000}
+                    if reported is not None:
+                        usage["costUSD"] = reported
+                    cfg = {"projects": {"project": {"lastSessionId": "session1", "lastModelUsage": {MODEL: usage}}}}
+                    hours = {} if logged_cost is None else {
+                        str(int(HOUR) - 86400): {"m": {MODEL: [0, 0, 1000, 0, 1, logged_cost]}}}
+                    cli.saved_session(cfg, hours, set(), {}, {"session1": HOUR}, set())
+                    self.assertEqual(hours[HOUR]["m"][MODEL][5], expected if reported is None else reported)
 
 
 class MergeHoursTest(unittest.TestCase):
@@ -570,6 +581,22 @@ class RunTest(unittest.TestCase):
         self.run_cli()
         row = next(iter(self.tally()["hours"].values()))["m"][MODEL]
         self.assertEqual((row[1], row[4]), (50, 2))
+
+    def test_empty_scan_resets_offset_before_larger_regrowth(self):
+        log = self.logs / "s.jsonl"
+        self.write_log(log, *(reply("msg_%d" % n, TS, out=10) for n in range(3)))
+        self.assertEqual(self.run_cli()["new"], 3)
+        old_size, inode = log.stat().st_size, log.stat().st_ino
+        log.write_text("")
+        self.assertEqual(self.run_cli()["new"], 0)
+        self.assertEqual(self.state()["files"][str(log)], 0)
+        self.write_log(log, *(reply("msg_%d" % n, TS, out=10) for n in range(3, 9)))
+        self.assertEqual(log.stat().st_ino, inode)
+        self.assertGreater(log.stat().st_size, old_size)
+        self.assertEqual(self.run_cli()["new"], 6)
+        row = self.tally()["hours"][HOUR]["m"][MODEL]
+        self.assertEqual((row[1], row[4]), (90, 9))
+        self.assertEqual(self.run_cli()["new"], 0)
 
     def test_old_offsets_gain_identity_without_replaying(self):
         log = self.logs / "s.jsonl"

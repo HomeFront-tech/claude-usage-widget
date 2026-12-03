@@ -89,10 +89,16 @@ class XaiTest(unittest.TestCase):
         self.assertEqual(got["credits"], [])
 
     def test_optional_endpoints_may_fail(self):
-        self.errors["postpaid/invoice/preview"] = 404
-        got = self.fetch()
-        self.assertTrue(got["ok"])
-        self.assertEqual(got["facts"], ["$123.45 credits left"])
+        for code in (400, 401, 403, 404, 405, 408, 409, 422):
+            for endpoint in ("postpaid/invoice/preview", "postpaid/spending-limits"):
+                with self.subTest(code=code, endpoint=endpoint):
+                    self.errors = {endpoint: code}
+                    got = self.fetch()
+                    self.assertTrue(got["ok"])
+                    self.assertNotIn("partial", got)
+                    self.assertIn("$123.45 credits left", got["facts"])
+                    if endpoint.endswith("spending-limits"):
+                        self.assertIn("This month $40.00", got["facts"])
 
     def test_partial_failures_keep_balance_and_request_backoff(self):
         for code in (429, 500, 503):
@@ -111,17 +117,20 @@ class XaiTest(unittest.TestCase):
         self.assertEqual(self.fetch()["retry_after"], 900)
 
     def test_maximum_optional_retry_after_and_offline(self):
-        for failure in (Fail("Offline"), Fail("Busy", retry_after=120)):
-            with mock.patch.object(usage_xai, "get_json", side_effect=[self.balance, failure, Fail("Busy", retry_after=300)]):
+        for failure in (Fail("Offline"), Fail("Timed out"), Fail("Busy", retry_after=120, status=429)):
+            with mock.patch.object(usage_xai, "get_json", side_effect=[self.balance, failure, Fail("Busy", retry_after=300, status=503)]):
                 got = self.fetch()
             self.assertTrue(got["partial"])
             self.assertEqual(got["retry_after"], 300)
 
-    def test_optional_auth_failure_is_not_masked(self):
-        for code in (401, 403):
-            self.errors = {"postpaid/spending-limits": code}
-            with self.assertRaises(Fail):
-                self.fetch()
+    def test_only_transient_optional_failures_are_partial(self):
+        for failure in (Fail("Offline"), Fail("Timed out"), Fail("Unexpected answer")):
+            with self.subTest(error=failure.error), mock.patch.object(usage_xai, "get_json", side_effect=[self.balance, failure, self.limits]):
+                got = self.fetch()
+            transient = failure.error in ("Offline", "Timed out")
+            self.assertEqual(got["ok"], not transient)
+            self.assertEqual(got.get("partial", False), transient)
+            self.assertIn("$123.45 credits left", got["facts"])
 
     def test_requests_fit_the_remaining_budget(self):
         clock = [0]

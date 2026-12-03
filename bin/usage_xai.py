@@ -71,10 +71,10 @@ def fetch(key: Optional[str], opts: dict) -> dict:
         try:
             optional.append(request(endpoint))
         except Fail as exc:
-            if exc.error == AUTH_ERRORS[401]:
-                raise
             optional.append(None)
-            if exc.status != 404:  # an unsupported optional endpoint is not a transient failure
+            # Unsupported optional endpoints must not hide a usable prepaid balance.
+            if (exc.status == 429 or 500 <= (exc.status or 0) < 600 or
+                    exc.error in ("Offline", "Timed out")):
                 failures.append(exc)
     result = normalize(balance, optional[0], optional[1], opts.get("budget"))
     if failures:

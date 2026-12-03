@@ -86,7 +86,7 @@ PRICES = {
 def price_for(model):
     best = None
     for prefix in PRICES:
-        if (model.startswith(prefix) and re.fullmatch(r"(?:-\d{8})?(?:\[[^\]]+\])?", model[len(prefix):])
+        if (model.startswith(prefix) and re.fullmatch(r"(?:[-@]\d{8})?(?:\[[^\]]+\])?", model[len(prefix):])
                 and (best is None or len(prefix) > len(best))):
             best = prefix
     return PRICES.get(best)
@@ -331,6 +331,7 @@ def scan_all(hours, desktop, offsets, seen, live, sessions, identities=None):
                               hashlib.sha256(prefix[:old[2]]).hexdigest()[:16] != old[3])
                     if changed or start > size:
                         start = 0
+                        offsets[path] = 0  # persist a reset even when this scan sees an empty log
                     identities[path] = identity  # old offset-only states gain identity without replay
                     if start == size:
                         continue
@@ -394,6 +395,7 @@ def saved_session(cfg, hours, seen, sessions, first, whole):
     under its earlier id, so on a whole day this total would count them twice. A session with
     no prompt on record can't be dated and stays out."""
     tallied = {s for h in hours.values() for s in h.get("s") or []}
+    factor = cache_write_factor(hours)
     added = 0
     for project in (cfg.get("projects") or {}).values() if isinstance(cfg, dict) else ():
         sess = str((project or {}).get("lastSessionId") or "")[:8]
@@ -413,7 +415,8 @@ def saved_session(cfg, hours, seen, sessions, first, whole):
                                      "cacheCreationInputTokens", "cacheReadInputTokens")]
             cost = u.get("costUSD")
             if cost is None:
-                cost = usage_cost(name, inp, out, write, read, 0)  # no TTL split: use the default 5-minute rate
+                # No TTL split: estimate the 1-hour share from the logged cache-write costs.
+                cost = usage_cost(name, inp, out, write, read, write * (factor - 1.25) / .75)
             m = h["m"].setdefault(name, [0, 0, 0, 0, 0, 0.0])
             m[0] += inp; m[1] += out; m[2] += write; m[3] += read; m[5] = round(m[5] + cost, 6)
             add_session(sessions, sess, hour, inp + out + write + read, cost, 0)
@@ -874,7 +877,7 @@ def _day(date):
 def paid_between(billing, plan_price, start, end):
     """What you paid for [start, end): each billing.json charge spread evenly over its days, from
     `from` up to but not including `to` (back-to-back receipts share that date), and plan_price
-    a month for days no charge covers. Carries the billing currency without conversion;
+    in US dollars a month for days no charge covers. Mixed currencies are not converted;
     paid is None when nothing covers any of it."""
     if end <= start:
         return {"paid": None, "paid_currency": (billing or {}).get("currency") or "$"}
@@ -893,20 +896,26 @@ def paid_between(billing, plan_price, start, end):
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
     total, covered = 0.0, False
+    receipts, fallback = False, False
     lt = time.localtime(start)
     day = _local(lt.tm_year, lt.tm_mon, lt.tm_mday)
     while day < end:
         lt = time.localtime(day)
         nxt = _local(lt.tm_year, lt.tm_mon, lt.tm_mday + 1)
         rate = next((r for f, t, r in charges if f <= day < t), None)
+        if rate is not None:
+            receipts = True
         if rate is None and plan_price:
             rate = plan_price / calendar.monthrange(lt.tm_year, lt.tm_mon)[1]
+            fallback = True
         if rate is not None:
             total += rate * (min(end, nxt) - max(start, day)) / (nxt - day)
             covered = True
         day = nxt
-    return {"paid": round(total, 4) if covered else None,
-            "paid_currency": (billing or {}).get("currency") or "$"}
+    currency = (billing or {}).get("currency") or "$"
+    if fallback:
+        currency = "mixed" if receipts and currency not in ("$", "US$", "USD") else "$"
+    return {"paid": round(total, 4) if covered else None, "paid_currency": currency}
 
 
 def periods(hours, archive, buddy, billing, plan_price, now, session_start, week_start, desktop=None):
