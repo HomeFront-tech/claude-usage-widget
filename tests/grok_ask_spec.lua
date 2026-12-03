@@ -45,9 +45,11 @@ return function(t, dir)
   silent.G.ask("hi", silent.hooks)
   local stale = case({ old = "answer to the last question" })
   stale.G.ask("follow-up", stale.hooks)
+  local other = case({ reply = "[buddy:other-request] Not this answer" })
+  other.G.ask("new question", other.hooks)
 
   return function()
-    for _, c in ipairs({ ok, unk, missing, hang, silent, stale }) do if not final(c) then return false end end
+    for _, c in ipairs({ ok, unk, missing, hang, silent, stale, other }) do if not final(c) then return false end end
     -- ask_delivers_reply
     t.eq(last(ok).detail, "4", "reply text")
     t.eq(ok.statuses[1].kind, "sending", "sending first")
@@ -74,6 +76,7 @@ return function(t, dir)
     t.eq(sends(silent), 1, "silent failure never resends")
     -- an earlier reply isn't passed off as the answer to the new question
     t.eq(last(stale).kind, "unknown", "stale reply ignored")
+    t.eq(last(other).kind, "unknown", "a different request's marker times out without a wrong answer")
     return true
   end
 end

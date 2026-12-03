@@ -686,6 +686,8 @@ class BuddyToolsTest(unittest.TestCase):
         self.assertFalse(result["isError"], self.text(result))
         pending = json.loads((tasks / "pending.json").read_text())[-1]
         self.assertEqual((pending["kind"], pending["id"], pending["text"]), ("send", "meal-1a2b", "A new one"))
+        self.assertIs(pending["confirm"], True)
+        self.assertIn("ask for confirmation", self.text(result))
 
     def sessions_on(self, **config):
         if self.proc:

@@ -3027,12 +3027,7 @@ function TK.nextProposal()
   local ctx = M.proposalContext
   local p = TK.lib.takeProposal(ctx.since)
   if not p then M.proposalContext = nil; return end
-  if p.kind == "send" and not p.confirm and TK.lib.ownWords(p.text, ctx.said) then
-    return TK.pass(p.id, p.text, ctx.channel, function(s)
-      TK.tell(ctx.channel, s, nil, { incoming = ctx.incoming })
-      TK.nextProposal()
-    end)
-  end
+  -- A model's excerpt cannot establish intent or the destination, even if quoted verbatim.
   local question = TK.lib.ask(p)
   local opts = ctx.channel == "telegram" and TK.buttons() or nil
   if opts then opts.incoming = ctx.incoming end

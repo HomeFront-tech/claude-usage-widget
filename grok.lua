@@ -49,8 +49,13 @@ function G.pickReply(entries, sentAtMs, marker)
   for _, e in ipairs(entries or {}) do
     local text = e.text or e.content
     if e.kind == "message" and e.role ~= "user" and (e.timestampMs or 0) > sentAtMs and type(text) == "string" then
-      if not first or e.timestampMs < first.timestampMs then first = e end
-      if text:find(tag, 1, true) and (not tagged or e.timestampMs < tagged.timestampMs) then tagged = e end
+      local other = false
+      for id in text:gmatch("%[buddy:([^%]]*)%]") do if id ~= marker then other = true end end
+      -- Even a matching quote cannot authorize an answer also tagged for another request.
+      if not other then
+        if not first or e.timestampMs < first.timestampMs then first = e end
+        if text:find(tag, 1, true) and (not tagged or e.timestampMs < tagged.timestampMs) then tagged = e end
+      end
     end
   end
   local pick = tagged or first

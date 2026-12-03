@@ -22,6 +22,7 @@ return function(t, dir)
   t.ok(K.ownWords("use a new file", "Tell it: Use a new file!"), "their own words, any case and punctuation")
   t.ok(not K.ownWords("delete everything", "tell it to use a new file"), "words they never said")
   t.ok(not K.ownWords("", "anything"), "nothing isn't their words")
+  t.ok(K.ownWords("delete everything", "Do not delete everything"), "legacy comparison is not an authorization check")
   t.eq(K.nameFor("build a meal tracker for Buddy please"), "Build a meal tracker", "a name from the first words")
   t.eq(K.clip(string.rep("é", 10), 6), "éé…", "clip never cuts a character in half")
 

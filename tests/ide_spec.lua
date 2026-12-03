@@ -10,6 +10,21 @@ return function(t, dir)
   t.ok(not I.isLocal("http://localhost@evil.com/"), "user@host tricks aren't")
   t.ok(not I.isLocal("file:///etc/passwd"), "files aren't")
   t.ok(not I.isLocal(nil), "nothing isn't")
+  for _, url in ipairs({
+    "http://127.0.0.1:8750@outside.invalid/", "http://localhost:8750@outside.invalid/",
+    "http://[::1]:8750@outside.invalid/", "http://localhost:8750\\@outside.invalid/",
+    "http://localhost\\outside.invalid/", "http://localhost:8750/path\\tail",
+    "http://localhost:/", "http://localhost:port/", "http://localhost:8750suffix/",
+    "http://localhost:0/", "http://localhost:65536/", "http://localhost:-1/",
+    "http://[::1]suffix/", "http://localhost\t/", "http://localhost%40outside.invalid/",
+  }) do
+    t.ok(not I.isLocal(url), "invalid authority is not local: " .. url)
+    t.ok(not I.sameOrigin(url, url), "invalid URL has no origin: " .. url)
+  end
+  t.ok(I.isLocal("http://localhost:8750?view=tasks"), "query can follow authority")
+  t.ok(I.isLocal("http://[::1]:8750#tasks"), "fragment can follow authority")
+  t.ok(I.sameOrigin("HTTP://LOCALHOST/path", "http://localhost:80?x"), "default port and case normalized")
+  t.ok(I.sameOrigin("https://localhost/", "https://localhost:443#x"), "default HTTPS port normalized")
 
   t.ok(I.sameOrigin("http://127.0.0.1:8750/api/x?y", "http://127.0.0.1:8750/"), "same page, other path")
   t.ok(not I.sameOrigin("http://127.0.0.1:9999/", "http://127.0.0.1:8750/"), "other port")

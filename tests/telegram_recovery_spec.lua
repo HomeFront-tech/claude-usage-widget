@@ -1,6 +1,48 @@
 -- Failed previews and deleted topics use held replies, never the real Bot API.
 return function(t, dir)
   local oldShutdown = hs.shutdownCallback
+  for _, status in ipairs({ 401, 404 }) do
+    for _, method in ipairs({ "getUpdates", "sendMessage" }) do
+      local T = dofile(dir .. "/telegram.lua")
+      T.offsetKey = "claudeBuddy.test.revoked." .. hs.host.uuid()
+      local api = dofile(dir .. "/tests/fakes/telegram_api.lua")(T)
+      local trouble, finished = 0, 0
+      T.start({ chat_id = 42, status = false }, function() end, function(why)
+        t.eq(why, "token", "revoked transport reports token error")
+        trouble = trouble + 1
+      end)
+      local function done(ok)
+        t.eq(ok, false, "revocation fails pending sends")
+        t.ok(not T.running(), "readiness clears before send callbacks")
+        finished = finished + 1
+      end
+      T.send("in flight", done)
+      T.send("queued", done)
+      local oldSend = api.named("sendMessage")[1]
+      api.reply(api.named(method)[1], status)
+      t.eq(finished, 2, "in-flight and queued sends both finish")
+      t.eq(trouble, 1, "revocation reported once")
+      t.ok(not T.running(), "revoked token is disconnected")
+      t.eq(T.currentBot(), nil, "revoked bot identity is cleared")
+      local calls = #api.calls
+      T.resume()
+      T.send("offline", done)
+      t.eq(#api.calls, calls, "wake and new sends cannot revive revoked credentials")
+      t.eq(finished, 3, "new sends fail while disconnected")
+      T.start({ chat_id = 42, status = false }, function() end)
+      api.reply(api.named("getUpdates")[2], 200, {})
+      t.ok(T.running(), "valid restart restores readiness")
+      local delivered = 0
+      T.send("after restart", function(ok) if ok then delivered = delivered + 1 end end)
+      api.reply(oldSend, status) -- an old failure must not revoke the new generation
+      t.ok(T.running(), "old response cannot disconnect a restarted transport")
+      api.reply(api.named("sendMessage")[2], 200, { message_id = 12 })
+      t.eq(delivered, 1, "restart has an independent send queue")
+      t.eq(finished, 3, "late callback does not complete a failed send twice")
+      T.stop()
+      hs.settings.set(T.offsetKey, nil)
+    end
+  end
   for _, failure in ipairs({ "send", "edit", "draft" }) do
     local T = dofile(dir .. "/telegram.lua")
     T.offsetKey = "claudeBuddy.test.recovery." .. hs.host.uuid()

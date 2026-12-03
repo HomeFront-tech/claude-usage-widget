@@ -14,33 +14,52 @@ case "$version" in
   [0-9]*.[0-9]*.[0-9]*) ;;
   *) echo "usage: tools/release <version like 1.2.0> [\"notes\"]" >&2; exit 1 ;;
 esac
+branch_ref=$(git symbolic-ref --quiet HEAD || true)
+branch=${branch_ref#refs/heads/}
+release_branch=${RELEASE_BRANCH:-main}
+if [ "$branch_ref" != "refs/heads/$release_branch" ]; then
+  echo "Release from $release_branch (current: ${branch:-detached HEAD}). Set RELEASE_BRANCH to override." >&2
+  exit 1
+fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "You have uncommitted changes. Commit them first." >&2
   exit 1
 fi
+resume=false
 if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-  echo "v$version already exists. Pick a higher version (current: $(cat VERSION))." >&2
-  exit 1
+  # A failed publish may have left the release commit and tag ready to retry.
+  if [ "$(git rev-parse "refs/tags/v$version^{commit}")" != "$(git rev-parse HEAD)" ] ||
+     [ "$(cat VERSION)" != "$version" ]; then
+    echo "v$version already exists. Pick a higher version (current: $(cat VERSION))." >&2
+    exit 1
+  fi
+  resume=true
 fi
 
 # The What's New window's content: check it, then name its "next" draft after this
 # version, in the release commit itself. A fix-only release without a draft is fine.
 whatsnew=whatsnew/releases.json
-if [ -f "$whatsnew" ]; then
-  tools/whatsnew check || { echo "Fix $whatsnew first." >&2; exit 1; }
-  tools/whatsnew stamp "$version" || exit 1
-fi
+if [ "$resume" = false ]; then
+  if [ -f "$whatsnew" ]; then
+    tools/whatsnew check || { echo "Fix $whatsnew first." >&2; exit 1; }
+    tools/whatsnew stamp "$version" || exit 1
+  fi
 
-echo "$version" > VERSION
-git add VERSION
-if [ -f "$whatsnew" ]; then git add "$whatsnew"; fi
-git commit -q -m "Release v$version"
-git tag -a "v$version" -m "v$version"
-git push -q origin HEAD "v$version"
-if [ -n "$notes" ]; then
-  gh release create "v$version" --title "v$version" --notes "$notes"
+  echo "$version" > VERSION
+  git add VERSION
+  if [ -f "$whatsnew" ]; then git add "$whatsnew"; fi
+  git commit -q -m "Release v$version"
+  git tag -a "v$version" -m "v$version"
+fi
+git push -q --atomic origin "refs/heads/$branch:refs/heads/$branch" "refs/tags/v$version:refs/tags/v$version"
+if [ "$resume" = true ] && gh release view "v$version" >/dev/null 2>&1; then
+  : # Already published; do not create a second release on a retry.
 else
-  gh release create "v$version" --title "v$version" --generate-notes
+  if [ -n "$notes" ]; then
+    gh release create "v$version" --title "v$version" --notes "$notes"
+  else
+    gh release create "v$version" --title "v$version" --generate-notes
+  fi
 fi
 if [ -f "$whatsnew" ] && ! grep -Eq "\"version\": *\"$version\"" "$whatsnew"; then
   echo "Note: no What's New entry for v$version; people get the plain bubble."
