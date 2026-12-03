@@ -4,7 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 
@@ -80,6 +80,36 @@ class BuddyUsageTest(unittest.TestCase):
         self.write_lines(self.ollama)
         self.assertEqual(self.run_script(TOKENS)["buddy24h"]["calls"], 4, "truncation retains earlier calls")
         self.assertEqual(self.run_script(USAGE)["periods"]["today"]["local_calls"], 1)
+
+    def test_empty_models_fall_back_to_aggregate_usage(self):
+        for model, expected in ((None, "unknown"), ("opus", "unknown"), ("claude-opus-5-5", "claude-opus-5-5")):
+            with self.subTest(model=model):
+                entry = {"kind": "chat", "at": self.at, "models": {}, "model": model,
+                         "input_tokens": 100, "output_tokens": 200}
+                with self.ledger.open("a") as f:
+                    f.write(json.dumps(entry) + "\n")
+                self.run_script(TOKENS)
+                self.assertEqual(self.buddy_hour()["m"][expected][:2],
+                                 [200, 400] if model == "opus" else [100, 200])
+        report = self.run_script(USAGE)["periods"]["today"]
+        self.assertEqual(report["calls"], 3)
+        self.assertEqual(report["tokens"], 900)
+        self.assertEqual(self.tally()["unpriced"], {"tokens": 600, "models": ["unknown"]})
+
+    def test_future_usage_and_tasks_are_excluded_from_report(self):
+        future = self.entry("chat", "claude-opus-5-5", [100, 200, 0, 0, 0])
+        future["at"] = (datetime.now().astimezone() + timedelta(days=1)).isoformat()
+        self.write_lines(self.haiku, future)
+        summary = self.run_script(TOKENS)
+        self.assertEqual(summary["future_rows"], 1)
+        tally = self.tally()
+        tally["tasks"] = {str(int(datetime.now().timestamp()) + 86400): [100, 2, 1, ["session1"]]}
+        (self.out / "tokens.json").write_text(json.dumps(tally))
+        for row in self.run_script(USAGE)["periods"].values():
+            self.assertEqual(row["calls"], 1)
+            self.assertEqual(row["future_rows"], 1)
+            self.assertEqual(row["tasks"]["tokens"], 0)
+            self.assertEqual(row["tasks"]["future_rows"], 1)
 
     def test_old_lines_and_failed_empty_lines(self):
         old = {"kind": "learn", "ok": True, "at": self.at,

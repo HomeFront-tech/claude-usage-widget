@@ -12,10 +12,11 @@ URLOPEN = urllib.request.urlopen
 
 
 class Fail(Exception):
-    def __init__(self, error: str, retry_after: Optional[int] = None):
+    def __init__(self, error: str, retry_after: Optional[int] = None, status: Optional[int] = None):
         super().__init__(error)
         self.error = error
         self.retry_after = retry_after
+        self.status = status
 
 
 def account() -> str:
@@ -36,19 +37,20 @@ def keychain_key(provider: str) -> Optional[str]:
     return None
 
 
-def get_json(url: str, headers: dict, errors: Dict[int, str]) -> dict:
+def get_json(url: str, headers: dict, errors: Dict[int, str], timeout: float = 15) -> dict:
     request = urllib.request.Request(url, headers=headers)
     try:
-        with URLOPEN(request, timeout=15) as response:
+        with URLOPEN(request, timeout=timeout) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
-        if exc.code == 429:
+        if exc.code == 429 or 500 <= exc.code < 600:
             try:
-                wait = int(exc.headers.get("Retry-After") or 600)
+                wait = int(exc.headers.get("Retry-After") or (600 if exc.code == 429 else 60))
             except (ValueError, TypeError):
-                wait = 600
-            raise Fail("Busy · showing last numbers", retry_after=wait)
-        raise Fail(errors.get(exc.code, "HTTP %d" % exc.code))
+                wait = 600 if exc.code == 429 else 60
+            error = "Busy · showing last numbers" if exc.code == 429 else errors.get(exc.code, "HTTP %d" % exc.code)
+            raise Fail(error, retry_after=wait, status=exc.code)
+        raise Fail(errors.get(exc.code, "HTTP %d" % exc.code), status=exc.code)
     except (urllib.error.URLError, TimeoutError, OSError):
         raise Fail("Offline")
     except (ValueError, UnicodeError):

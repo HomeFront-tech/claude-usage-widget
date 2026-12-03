@@ -36,6 +36,32 @@ def load_cli():
     return mod
 
 
+class NormalizeTest(unittest.TestCase):
+    def test_each_money_object_has_its_own_scale(self):
+        cli = load_cli()
+        for used_exp, cap_exp, expected in ((0, 2, (10, 30)), (2, 0, (.1, 3000)),
+                                            (None, None, (.1, 30))):
+            with self.subTest(exponents=(used_exp, cap_exp)):
+                got = cli.normalize({"spend": {"enabled": True,
+                    "used": {"amount_minor": 10, "exponent": used_exp},
+                    "limit": {"amount_minor": 3000, "exponent": cap_exp}}}, None)["credits"][0]
+                self.assertEqual((got["used"], got["limit"]), expected)
+        got = cli.normalize({"spend": {"enabled": True, "used": {"amount_minor": 10}}}, None)
+        self.assertEqual(got["credits"][0]["used"], .1)
+        self.assertIsNone(got["credits"][0]["limit"])
+
+    def test_z_and_offset_timestamps(self):
+        cli = load_cli()
+        expected = cli.epoch("2026-10-01T12:00:00+00:00")
+        self.assertIsNotNone(expected)
+        self.assertEqual(cli.epoch("2026-10-01T12:00:00Z"), expected)
+        self.assertEqual(cli.epoch("2026-10-01T08:00:00-04:00"), expected)
+        for invalid in (None, 0, "bad"):
+            self.assertIsNone(cli.epoch(invalid))
+        result = cli.normalize({"five_hour": {"utilization": 10, "resets_at": "2026-10-01T12:00:00Z"}}, None)
+        self.assertEqual(result["limits"][0]["resets_at"], expected)
+
+
 class TokenTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()  # HOME without a credentials file

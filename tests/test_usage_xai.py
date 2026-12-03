@@ -39,6 +39,7 @@ class XaiTest(unittest.TestCase):
         self.limits = {"spendingLimits": {"effectiveSl": {"val": "10000"}}}
         self.errors = {}
         self.requests = []
+        self.retry_headers = {}
         self.old_urlopen = usage_common.URLOPEN
         usage_common.URLOPEN = self.urlopen
         self.addCleanup(self.restore)
@@ -47,7 +48,8 @@ class XaiTest(unittest.TestCase):
         usage_common.URLOPEN = self.old_urlopen
 
     def urlopen(self, request, timeout=None):
-        self.assertEqual(timeout, 15)
+        self.assertGreater(timeout, 0)
+        self.assertLessEqual(timeout, 6)
         self.requests.append(request)
         for suffix, data in (("prepaid/balance", self.balance),
                              ("postpaid/invoice/preview", self.invoice),
@@ -55,7 +57,7 @@ class XaiTest(unittest.TestCase):
             if request.full_url.endswith(suffix):
                 if suffix in self.errors:
                     raise urllib.error.HTTPError(request.full_url,
-                                                 self.errors[suffix], "error", {}, None)
+                                                 self.errors[suffix], "error", self.retry_headers.get(suffix, {}), None)
                 return Response(data)
         self.fail("unexpected URL")
 
@@ -91,6 +93,57 @@ class XaiTest(unittest.TestCase):
         got = self.fetch()
         self.assertTrue(got["ok"])
         self.assertEqual(got["facts"], ["$123.45 credits left"])
+
+    def test_partial_failures_keep_balance_and_request_backoff(self):
+        for code in (429, 500, 503):
+            with self.subTest(code=code):
+                self.errors = {"postpaid/invoice/preview": code, "postpaid/spending-limits": code}
+                got = self.fetch()
+                self.assertFalse(got["ok"], "old pollers must retain their complete spending snapshot")
+                self.assertTrue(got["partial"])
+                self.assertEqual(got["facts"], ["$123.45 credits left"])
+                self.assertEqual(got["retry_after"], 600 if code == 429 else 60)
+
+    def test_server_retry_headers_survive_partial_results(self):
+        self.errors = {"postpaid/invoice/preview": 429, "postpaid/spending-limits": 503}
+        self.retry_headers = {"postpaid/invoice/preview": {"Retry-After": "120"},
+                              "postpaid/spending-limits": {"Retry-After": "900"}}
+        self.assertEqual(self.fetch()["retry_after"], 900)
+
+    def test_maximum_optional_retry_after_and_offline(self):
+        for failure in (Fail("Offline"), Fail("Busy", retry_after=120)):
+            with mock.patch.object(usage_xai, "get_json", side_effect=[self.balance, failure, Fail("Busy", retry_after=300)]):
+                got = self.fetch()
+            self.assertTrue(got["partial"])
+            self.assertEqual(got["retry_after"], 300)
+
+    def test_optional_auth_failure_is_not_masked(self):
+        for code in (401, 403):
+            self.errors = {"postpaid/spending-limits": code}
+            with self.assertRaises(Fail):
+                self.fetch()
+
+    def test_requests_fit_the_remaining_budget(self):
+        clock = [0]
+        timeouts = []
+        def slow(url, headers, errors, timeout=15):
+            timeouts.append(timeout)
+            clock[0] += timeout
+            if url.endswith("prepaid/balance"):
+                return self.balance
+            raise Fail("Offline")
+        with mock.patch.object(usage_xai.time, "monotonic", side_effect=lambda: clock[0]), mock.patch.object(usage_xai, "get_json", side_effect=slow):
+            got = self.fetch()
+        self.assertEqual(timeouts, [6, 6, 6])
+        self.assertEqual(clock[0], 18)
+        self.assertTrue(got["partial"])
+
+    def test_exhausted_deadline_skips_remaining_calls(self):
+        with mock.patch.object(usage_xai.time, "monotonic", side_effect=[0, 0, 19, 19]), mock.patch.object(usage_xai, "get_json", return_value=self.balance) as request:
+            got = self.fetch()
+        self.assertEqual(request.call_count, 1)
+        self.assertTrue(got["partial"])
+        self.assertEqual(got["retry_after"], 60)
 
     def test_auth_errors(self):
         for code in (401, 403):
