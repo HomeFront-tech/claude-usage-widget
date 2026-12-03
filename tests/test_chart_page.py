@@ -96,32 +96,56 @@ current.limits = [{label:"Current session", pct:1}];
 assert(!seriesStates().get("Current session").ended);
 """, saved={"series": "Current session"})
 
-    def test_rates_require_recent_adjacent_samples_in_one_window(self):
+    def test_endpoint_rates_use_elapsed_time_and_one_reset_window(self):
         self.page(r"""
 series = "Current session";
-current = {fetched_at:NOW, limits:[{label:series, pct:30, resets_at:NOW+3600}]};
+current = {fetched_at:NOW, limits:[{label:series, pct:70, resets_at:NOW+3600}]};
 points = [sample(NOW-21600, 10), sample(NOW, 70)];
-assert.equal(recentRate(NOW), null);
-quote(build());
-assert.equal(stats().Rate, "not enough recent checks");
-assert.equal(stats()["At this pace"], "not enough recent checks");
+assert.equal(recentRate(NOW).perHour, 10); // B-02: six hours, not one
+quote(build()); assert.equal(stats().Rate, "10.0 pts/hr over 6 h");
 assert.equal(build().candles.reduce((n,c) => n+c.burn,0), 0);
-points = [sample(NOW-600, 10), sample(NOW-300, 11, NOW+3630), sample(NOW, 12)];
+// Use the newest point at/before the lookback, rather than the oldest history.
+points = [sample(NOW-7200, 1), sample(NOW-3900, 7), sample(NOW-3300, 9), sample(NOW, 20)];
+assert.equal(recentRate(NOW).seconds, 3900);
 assert.equal(recentRate(NOW).perHour, 12);
-assert.equal(recentRate(NOW).seconds, 600);
-quote(build()); assert(stats().Rate.includes("12.0 pts/hr"));
-points = [sample(NOW-300, 90, NOW-60), sample(NOW, 10)];
-assert.equal(recentRate(NOW), null); // missed reset and falling percent
-points = [sample(NOW-300, 10, NOW+7200), sample(NOW, 20)];
-assert.equal(recentRate(NOW), null); // rising percent in a different window
-points = [sample(NOW-300, 10, 0), sample(NOW, 20, 0)];
-assert.equal(recentRate(NOW), null); // legacy checks without reset identity
+// Regular five-minute checks; reset jitter still describes one window.
+points = Array.from({length:13}, (_,i)=>sample(NOW-3600+i*300, 10+i, NOW+3600+(i%2)*30));
+assert.equal(recentRate(NOW).perHour, 12);
+assert.equal(recentRate(NOW).seconds, 3600);
+quote(build()); assert.equal(stats().Rate, "12.0 pts/hr over 1 h");
+points = [sample(NOW-1800, 10), sample(NOW, 16)];
+assert.equal(recentRate(NOW).perHour, 12);
+quote(build()); assert.equal(stats().Rate, "12.0 pts/hr over 30 min");
+points[0].t++; assert.equal(recentRate(NOW), null);
+points = [sample(NOW-3600, 90, NOW-60), sample(NOW, 10)];
+assert.equal(recentRate(NOW), null); // reset between endpoints
+points = [sample(NOW-3600, 10, NOW+7200), sample(NOW, 20)];
+assert.equal(recentRate(NOW), null);
+points = [sample(NOW-3600, 10, 0), sample(NOW, 20, 0)];
+assert.equal(recentRate(NOW), null); // legacy checks without identity
 points = [sample(NOW, 20)]; assert.equal(recentRate(NOW), null);
-points = [sample(NOW-1200, 10), sample(NOW, 20)];
-assert.equal(recentRate(NOW).perHour, 30);
-points[0].t--; assert.equal(recentRate(NOW), null);
-points = [sample(NOW-3000, 10), sample(NOW-1800, 20)];
-assert.equal(recentRate(NOW), null); // newest check itself is too old
+points = [sample(NOW-3600, 20), sample(NOW, 10)];
+assert.equal(recentRate(NOW).perHour, 0); // server correction, no reset
+points = [sample(NOW-4501, 10), sample(NOW-901, 20)];
+assert.equal(recentRate(NOW), null);
+""")
+
+    def test_weekly_endpoint_pace_includes_overnight_gap(self):
+        self.page(r"""
+series = "Week · all models";
+const reset = NOW+72*3600, start = NOW-(14+8+.25)*3600;
+current = {fetched_at:NOW, limits:[{label:series, pct:58.6, resets_at:reset}]};
+points = Array.from({length:169}, (_,i)=>sample(start+i*300, 48+10*i/168, reset, series));
+points.push(...Array.from({length:4}, (_,i)=>sample(NOW-900+i*300, 58+.2*i, reset, series)));
+const rate = recentRate(NOW);
+assert.equal(rate.seconds, 22.25*3600);
+assert(Math.abs(rate.perHour-10.6/22.25)<1e-9);
+quote(build()); assert.equal(stats()["At this pace"], "93% at reset");
+assert.equal(stats().Rate, "0.5 pts/hr over 22.3 h");
+points = [sample(NOW-7200, 10, reset, series), sample(NOW, 12, reset, series)];
+assert.equal(recentRate(NOW).perHour, 1);
+points[0].t++; assert.equal(recentRate(NOW), null);
+quote(build()); assert.equal(stats()["At this pace"], "not enough recent checks");
 """)
 
     def test_limit_gaps_split_candles_and_average_and_have_hover_span(self):
@@ -177,7 +201,7 @@ assert.equal(build().resets.length,1);
     def test_stale_usage_badge_expired_reset_and_recovery(self):
         self.page(r"""
 view = "limits"; series = "Current session";
-points = [sample(NOW-300,10),sample(NOW,11)];
+points = [sample(NOW-1800,10),sample(NOW,11)];
 current = {fetched_at:NOW-901, limits:[{label:series,pct:11,resets_at:NOW+3600}]};
 render();
 assert(!els.freshness.hidden);
@@ -221,8 +245,81 @@ const december = els.table.children.find(c=>typeof c!=="string").children.find(r
 assert.equal(december.children[2].textContent,"–");
 assert(!stats().Plan.includes("renews"));
 billing = normBilling({}); render();
-assert(els.legend.textContent.includes("Max · from Claude"));
+assert(els.legend.textContent.includes("Plan"));
 assert(!els.legend.textContent.includes("Payment"));
+""")
+
+    def test_live_plan_fallback_does_not_fill_receipt_lapses(self):
+        self.page(r"""
+current = {plan:"max"};
+billing = normBilling({charges:[
+  {date:"2025-09-01",to:"2025-09-14",plan:"Max 5x",amount:10},
+  {date:"2025-11-01",to:"2025-12-01",plan:"Max 5x",amount:10}]});
+assert.equal(planOn(localDay("2025-08-01")),null);
+assert.equal(planOn(localDay("2025-09-14")),null);
+assert.equal(planOn(localDay("2025-10-01")),null);
+assert.equal(planOn(localDay("2025-12-01")-1).plan,"Max 5x");
+assert.equal(planOn(localDay("2025-12-01")).plan,"Max · from Claude");
+view="history"; tokHours=[hour(localDay("2025-08-01")),hour(NOW)]; render();
+const rows = els.table.children.find(c=>typeof c!=="string").children;
+assert.equal(rows.find(r=>r.children[0].textContent.includes("Sep")).children[1].textContent,"Max 5x · 13 of 30 days");
+assert.equal(rows.find(r=>r.children[0].textContent.includes("Aug")).children[1].textContent,"None");
+assert(TK.bars.filter(b=>b.t>=localDay("2025-10-01") && b.t<localDay("2025-10-20")).every(b=>!b.plan));
+// The latest coverage end wins even when receipts are entered out of coverage order.
+billing=normBilling({charges:[
+  {date:"2025-09-01",to:"2025-12-01",plan:"Expanded"},
+  {date:"2025-10-01",to:"2025-11-01",plan:"Standard"}]});
+assert(!planOn(localDay("2025-11-15")).inferred);
+billing=normBilling({}); render();
+assert(TK.bars.every(b=>b.plan.inferred));
+assert.equal(planOn(localDay("2025-08-01")).plan,"Max · from Claude");
+""")
+
+    def test_history_legend_wrap_reserves_height_and_keeps_payment(self):
+        self.page(r"""
+view="history"; tokHours=[hour(NOW)]; current={plan:"max"};
+billing=normBilling({charges:[{date:"2025-12-01",to:"2026-01-01",plan:"An expanded plan with a long name"}]});
+// Model the browser's measured legend rows at wide and narrow widths.
+for (const height of [18,36,54]) {
+  $("legend").offsetHeight=height; render();
+  assert.equal(els.legend.className,"legend wrapping");
+  assert(els.legend.textContent.endsWith("PlanPayment"));
+  assert(!els.legend.textContent.includes("An expanded plan"));
+  assert.equal(TK.geo.top,height+16);
+  assert(TK.geo.top>=8+els.legend.offsetHeight+8);
+}
+view="limits"; render(); assert.equal(els.legend.className,"legend");
+""")
+        self.assertIn(".legend.wrapping { white-space: normal; overflow: visible; line-height: 18px; }", PAGE)
+        self.assertIn(".legend.wrapping .key { white-space: nowrap; }", PAGE)
+
+    def test_cadence_controls_gaps_staleness_and_pace_freshness(self):
+        self.page(r"""
+series="Current session";
+current={fetched_at:NOW,limits:[{label:series,pct:20,resets_at:NOW+3600}]};
+for (const cadence of [undefined,300,600,900,1800,0,-1,"bad"]) {
+  INIT.cadence=cadence;
+  const seconds=typeof cadence==="number" && cadence>0 ? cadence : 300;
+  const gap=Math.max(1800,2.5*seconds), stale=Math.max(900,3*seconds);
+  assert(!staleAt(NOW-stale,NOW)); assert(staleAt(NOW-stale-1,NOW));
+  points=[sample(NOW-gap,10),sample(NOW,20)];
+  assert.equal(build().gaps.length,0);
+  assert(ratePair(points[0],points[1]));
+  points[0].t--; assert.equal(build().gaps.length,1);
+  assert(!ratePair(points[0],points[1]));
+  points=[sample(NOW-gap,10)]; assert.equal(build().gaps.length,0);
+  points[0].t--; assert.equal(build().gaps.length,1); // trailing gap
+  points=[sample(NOW-stale-3600,10),sample(NOW-stale,20)];
+  assert(recentRate(NOW)); points[1].t--; assert.equal(recentRate(NOW),null);
+}
+INIT.cadence=1800; view="limits";
+points=Array.from({length:5},(_,i)=>sample(NOW-7200+i*1800,10+i));
+current.fetched_at=NOW-1800; render();
+assert(els.freshness.hidden); assert.equal(B.gaps.length,0);
+assert.equal(stats().Rate,"2.0 pts/hr over 1 h");
+assert.notEqual(stats()["At this pace"],"not enough recent checks");
+view="tokens"; tokHours=[hour(NOW)]; tokMeta={updated:NOW-1800}; render();
+assert(!els.foot.textContent.includes("ago"));
 """)
 
     def test_cowork_only_code_only_mixed_and_empty_draw_and_footer(self):

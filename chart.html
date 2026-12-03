@@ -40,6 +40,8 @@
   .wrap { position: relative; flex: 1; min-height: 200px; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
   .legend { position: absolute; left: 16px; top: 8px; right: 80px; font-size: 12px; color: var(--muted); pointer-events: none; white-space: nowrap; overflow: hidden; }
+  .legend.wrapping { white-space: normal; overflow: visible; line-height: 18px; }
+  .legend.wrapping .key { white-space: nowrap; }
   .legend b { font-weight: 600; margin-right: 10px; color: var(--ink); }
   .legend b.up { color: var(--up); } .legend b.down { color: var(--down); }
   .legend .ma { color: var(--ma); }
@@ -205,8 +207,9 @@ function ageText(t, now = Date.now() / 1000) {
   const minutes = Math.max(0, Math.floor((now - t) / 60));
   return minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes / 60)} hr ago` : `${Math.floor(minutes / 1440)} days ago`;
 }
-const staleAt = (t, now) => !Number.isFinite(t) || now - t > 15 * 60;
 const checkCadence = () => Number.isFinite(INIT.cadence) && INIT.cadence > 0 ? INIT.cadence / 60 : 5;
+const gapAfter = () => Math.max(30 * 60, 2.5 * checkCadence() * 60);
+const staleAt = (t, now) => !Number.isFinite(t) || now - t > Math.max(15 * 60, 3 * checkCadence() * 60);
 
 // =====================================================================
 // Tokens view: Claude Code's own logs, tallied per hour by bin/claude-tokens
@@ -338,7 +341,24 @@ function drawTokens() {
   else if (!any) { showEmpty("Nothing in this range", "No Claude Code or Cowork replies in the " + T.bk.label + ". Try a longer range."); }
   const col = (slot) => css(slot);
   const C = { grid: css("--grid"), muted: css("--muted"), bg: css("--bg"), ink: css("--ink") };
-  const left = 12, axisW = 58, timeH = T.hist ? 36 : 24, top = 34; // History draws the plan strip under the bars
+  const strip = T.hist && T.bars.some(b => b.plan);
+  // legend (always, two or more series)
+  const lg = $("legend"); lg.textContent = ""; lg.className = "legend wrapping";
+  const key = (color, name, extra) => {
+    const k = document.createElement("span"); k.className = "key";
+    const sw = document.createElement("i"); sw.className = "sw"; sw.style.background = color; Object.assign(sw.style, extra || {});
+    k.append(sw, name); lg.appendChild(k);
+  };
+  for (const s of T.seriesList) if (T.bars.some(b => b.seg[s.key] > 0)) key(col(s.slot), s.name);
+  const fadedSrc = new Set(T.bars.filter(b => b.total && faded(T, b)).map(b => b.src));
+  if (fadedSrc.size) key(C.muted, fadedSrc.size === 1 && fadedSrc.has("partial") ? "Partial" : fadedSrc.has("partial") ? "Estimated or partial" : "Estimated", { opacity: .4 });
+  if (T.hist && T.M.k !== "prompts" && T.bars.some(b => !b.total && b.missing.size)) key("transparent", "No token data", { outline: `1px dashed ${C.muted}`, outlineOffset: "-1px" });
+  if (strip) {
+    key(css("--accent"), "Plan", { height: "5px", borderRadius: "1px" });
+    if (billing.charges.length) key(C.ink, "Payment", { borderRadius: "50%" });
+  }
+  // Reserve the measured legend height, including wrapped rows, before drawing bars.
+  const left = 12, axisW = 58, timeH = T.hist ? 36 : 24, top = Math.max(34, lg.offsetHeight + 16);
   const plotW = W - left - axisW, plotH = H - top - timeH - 6;
   const max = T.bars.reduce((max, b) => Math.max(max, b.total), 1e-9);
   const step = niceStep(max, 4), yMax = Math.ceil(max / step) * step || 1;
@@ -392,7 +412,6 @@ function drawTokens() {
     ctx.setLineDash([]);
   }
   // History: receipt coverage or the labelled live-plan fallback, with a dot on each payment
-  const strip = T.hist && T.bars.some(b => b.plan);
   if (strip) {
     const sy = top + plotH + 8;
     ctx.fillStyle = C.grid; ctx.fillRect(left, sy, plotW, 6);
@@ -403,21 +422,6 @@ function drawTokens() {
       ctx.beginPath(); ctx.arc(left + (i + .5) * slot, sy + 3, 3.5, 0, 2 * Math.PI);
       ctx.fillStyle = C.ink; ctx.fill(); ctx.strokeStyle = C.bg; ctx.lineWidth = 1.5; ctx.stroke();
     });
-  }
-  // legend (always, two or more series)
-  const lg = $("legend"); lg.textContent = "";
-  const key = (color, name, extra) => {
-    const k = document.createElement("span"); k.className = "key";
-    const sw = document.createElement("i"); sw.className = "sw"; sw.style.background = color; Object.assign(sw.style, extra || {});
-    k.append(sw, name); lg.appendChild(k);
-  };
-  for (const s of T.seriesList) if (T.bars.some(b => b.seg[s.key] > 0)) key(col(s.slot), s.name);
-  const fadedSrc = new Set(T.bars.filter(b => b.total && faded(T, b)).map(b => b.src));
-  if (fadedSrc.size) key(C.muted, fadedSrc.size === 1 && fadedSrc.has("partial") ? "Partial" : fadedSrc.has("partial") ? "Estimated or partial" : "Estimated", { opacity: .4 });
-  if (T.hist && T.M.k !== "prompts" && T.bars.some(b => !b.total && b.missing.size)) key("transparent", "No token data", { outline: `1px dashed ${C.muted}`, outlineOffset: "-1px" });
-  if (strip) {
-    key(css("--accent"), [...new Set(T.bars.filter(b => b.plan).map(b => b.plan.plan))].join(", "), { height: "5px", borderRadius: "1px" });
-    if (billing.charges.length) key(C.ink, "Payment", { borderRadius: "50%" });
   }
   TK.geo = { left, slot, plotW, top, plotH, y };
 }
@@ -540,7 +544,8 @@ function normBilling(b) {
 }
 // Receipt ends are exclusive. Retain first-match precedence for overlapping old receipts.
 const planOn = (t) => billing.charges.find(c => t >= c.from && t < c.to) ||
-  (current.plan ? { plan: String(current.plan).replace(/^./, c => c.toUpperCase()) + " · from Claude", inferred: true } : null);
+  (current.plan && (!billing.charges.length || t >= billing.charges.reduce((end, c) => Math.max(end, c.to), -Infinity))
+    ? { plan: String(current.plan).replace(/^./, c => c.toUpperCase()) + " · from Claude", inferred: true } : null);
 const paidText = (v) => billing.cur + (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(2));
 
 // Per UTC day (Claude Code's day), the more complete of its /stats total and the hourly
@@ -755,22 +760,26 @@ function sameWindow(a, b) {
   return Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0 && Math.abs(a - b) <= 60;
 }
 function ratePair(a, b) {
-  return a && b.t > a.t && b.t - a.t <= 20 * 60 && sameWindow(a.r[series], b.r[series]) &&
+  return a && b.t > a.t && b.t - a.t <= gapAfter() && sameWindow(a.r[series], b.r[series]) &&
     a.r[series] > b.t && b.r[series] > b.t && b.v[series] >= a.v[series];
 }
 function recentRate(now) {
-  const windowS = series === "Current session" ? 3600 : 86400;
+  const weekly = /^Week\b/i.test(series), lookback = weekly ? 86400 : 3600;
   const samples = points.filter(p => p.v[series] != null && p.t <= now);
   const last = samples[samples.length - 1], live = currentLimit();
-  if (!last || now - last.t > 20 * 60 || (live && !sameWindow(last.r[series], live.resets_at))) return null;
-  let burn = 0, seconds = 0;
-  // Only the newest uninterrupted run can describe the current pace.
-  for (let i = samples.length - 1; i > 0; i--) {
-    const a = samples[i - 1], b = samples[i];
-    if (a.t < now - windowS || !ratePair(a, b)) break;
-    burn += b.v[series] - a.v[series]; seconds += b.t - a.t;
+  if (!last || staleAt(last.t, now) || last.r[series] <= now ||
+      (live && !sameWindow(last.r[series], live.resets_at))) return null;
+  let baseline = null;
+  // Server percentages include usage across gaps; divide by the full endpoint span.
+  for (let i = samples.length - 2; i >= 0; i--) {
+    const p = samples[i];
+    if (p.t >= last.t || !sameWindow(p.r[series], last.r[series])) continue;
+    baseline = p;
+    if (p.t <= last.t - lookback) break;
   }
-  return seconds ? { perHour: burn / seconds * 3600, seconds } : null;
+  const seconds = baseline ? last.t - baseline.t : 0;
+  return seconds >= (weekly ? 2 * 3600 : 30 * 60)
+    ? { perHour: Math.max(0, last.v[series] - baseline.v[series]) / seconds * 3600, seconds } : null;
 }
 function pickBucket(span) {
   for (const b of [1800, 3600, 7200, 14400, 43200, 86400, 172800, 604800]) if (span / b <= 90) return b;
@@ -792,7 +801,7 @@ function build() {
     if (v == null || p.t > now) continue;
     const r = p.r[series];
     if (r && r >= start && r <= now) resets.add(r);
-    const gap = prev && p.t - prev.t > 30 * 60;
+    const gap = prev && p.t - prev.t > gapAfter();
     if (gap && p.t >= start) gaps.push({ from: prev.t, to: p.t });
     if (p.t < start) { prev = p; continue; }
     const c = candles[Math.min(n - 1, Math.floor((p.t - start) / bucket))];
@@ -807,7 +816,7 @@ function build() {
     if (ratePair(prev, p)) c.burn += v - prev.v[series];
     prev = p;
   }
-  if (prev && now - prev.t > 30 * 60 && !seriesStates().get(series)?.ended) gaps.push({ from: prev.t, to: now });
+  if (prev && now - prev.t > gapAfter() && !seriesStates().get(series)?.ended) gaps.push({ from: prev.t, to: now });
   // Reset jitter describes one event, not dozens of nearly coincident ticks.
   const uniqueResets = [...resets].sort((a, b) => a - b).filter((r, i, all) => !i || r - all[i - 1] > 60);
   return { candles, start, bucket, n, now, span, gaps, resets: uniqueResets,
@@ -865,13 +874,14 @@ function quote(b) {
   }
   setStats([
     ["Open", pct(open)], ["High", pct(hi)], ["Low", pct(lo)], ["Burn", burn ? pts(burn) + " pts" : "–"],
-    ["Rate", rate ? `${rate.perHour.toFixed(1)} pts/hr · ${Math.round(rate.seconds / 60)} min checked` : ended ? "–" : "not enough recent checks"],
+    ["Rate", rate ? `${rate.perHour.toFixed(1)} pts/hr over ${rate.seconds < 3600 ? `${Math.round(rate.seconds / 60)} min` : rate.seconds < 172800 ? `${+(rate.seconds / 3600).toFixed(1)} h` : `${+(rate.seconds / 86400).toFixed(1)} days`}` : ended ? "–" : "not enough recent checks"],
     ["At this pace", pace, warn], ["Resets", !ended && resetAt ? untilText(resetAt, b.now) : "–"],
   ]);
 }
 const cv = $("cv"), ctx = cv.getContext("2d");
 let B = null, G = null, hover = null;
 function draw() {
+  $("legend").className = "legend";
   const { W, H } = canvasSize();
   const b = B, withData = b.candles.filter(c => c.n);
   const sampleCount = withData.reduce((n, c) => n + c.n, 0), state = seriesStates().get(series);
