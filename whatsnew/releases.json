@@ -83,7 +83,7 @@
         ],
         "better": [
           "The card, the menu bar and Buddy's spoken usage say when numbers are old or a check failed, and when checks stopped for a day or more.",
-          "Prices cover more models and dated model names; a model with no price is listed, not silently counted as free.",
+          "Prices cover more models and dated model names, and Sonnet 5.5 cache reads are priced correctly. Usage already counted is repriced once when you update.",
           "Pace on the Plan limits chart is measured within one reset window and says how long it covers.",
           "The History tab fills in your plan from Claude only after your latest receipt, and its legend no longer clips.",
           "Usage alerts fire once per reset window.",
