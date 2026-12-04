@@ -245,7 +245,8 @@ class PeriodsTest(unittest.TestCase):
                     mock.patch.object(cli, "STATE", os.path.join(d, "tokens-state.json")), \
                     mock.patch.object(cli, "log_files", return_value=[]), \
                     mock.patch.object(cli, "desktop_files", return_value=[]), \
-                    mock.patch.object(cli, "TASKS_DIR", d), mock.patch.dict(os.environ, {"BUDDY_TASKS_DIR": d}), \
+                    mock.patch.object(cli, "TASKS_DIR", d), \
+                    mock.patch.dict(os.environ, {"BUDDY_TASKS_DIR": d, "BUDDY_AGENT_DIR": d}), \
                     mock.patch("sys.argv", ["claude-tokens", "--session-start", "1792900000", "--plan-price", "100"]), \
                     redirect_stdout(out):
                 cli.main()
@@ -418,6 +419,99 @@ class PriceTableTest(unittest.TestCase):
                     self.assertEqual(hours[HOUR]["m"][MODEL][5], expected if reported is None else reported)
 
 
+class RepriceTest(unittest.TestCase):
+    def state_with(self, models):
+        return {"v": cli.VERSION, "files": {"log.jsonl": 123}, "seen": ["reply1"],
+                "file_identities": {"log.jsonl": [1, 2, 3, "hash"]},
+                "sessions": {"session1": {HOUR: [100, .25, 1]}},
+                "open": {"reply1": [HOUR, MODEL, 10, "session1", False, 20]},
+                "buddy_offset": 456, "buddy_identity": ["usage.jsonl", 1, 3],
+                "buddy_seen": {"hash": 1}, "buddy_records": {"hash": 1},
+                "tally": {source: {HOUR: {"m": json.loads(json.dumps(models)),
+                                          "s": ["session1"], "r": 1, "k": {"chat": [100, .25]}, "n": 1}}
+                          for source in ("hours", "desktop", "buddy")}}
+
+    def test_aliases_only_costs_change_and_unknowns_stay_unpriced(self):
+        models = {}
+        newly_priced = ("claude-opus-4-1", "claude-opus-4", "claude-sonnet-4", "claude-mythos-5")
+        for suffix in ("", "-20261001", "@20261001", "[1m]", "-20261001[1m]", "@20261001[1m]"):
+            models["claude-sonnet-5-5" + suffix] = [10, 20, 0, 10000, 2, .00222]
+            for model in newly_priced:
+                models[model + suffix] = [10, 20, 0, 10000, 2, 0]
+        for model in ("claude-sonnet-5-50", "unknown-model", "claude-opus-4-10"):
+            models[model] = [10, 20, 30, 40, 2, 0]
+        models["claude-opus-4-1[paid]"] = [10, 20, 30, 40, 2, .75]
+        models["claude-mythos-5[empty]"] = [0, 0, 0, 0, 2, 0]
+        models[MODEL] = [10, 20, 30, 40, 2, .5]
+        state = self.state_with(models)
+        before = json.dumps(state, sort_keys=True).encode()
+        cli.reprice_state(state)
+        self.assertEqual(state["prices"], cli.PRICE_VERSION)
+        for source in ("hours", "desktop", "buddy"):
+            rows = state["tally"][source][HOUR]["m"]
+            for model, row in rows.items():
+                if model.startswith("claude-sonnet-5-5") and model != "claude-sonnet-5-50":
+                    self.assertEqual(row[5], .00122)
+                elif model in models and models[model][5] == 0 and cli.price_for(model):
+                    self.assertEqual(row[5], round(cli.usage_cost(model, *row[:4], 0), 6))
+                else:
+                    self.assertEqual(row, models[model])
+            self.assertEqual(cli.unpriced_total(cli.unpriced_records(state["tally"][source], None)),
+                             {"tokens": 300, "models": ["claude-opus-4-10", "claude-sonnet-5-50", "unknown-model"]})
+        once = json.dumps(state, sort_keys=True).encode()
+        cli.reprice_state(state)
+        self.assertEqual(json.dumps(state, sort_keys=True).encode(), once)
+        # Restoring only the costs and marker proves every other field is byte-identical.
+        state.pop("prices")
+        for source in ("hours", "desktop", "buddy"):
+            for model, row in state["tally"][source][HOUR]["m"].items():
+                row[5] = models[model][5]
+        self.assertEqual(json.dumps(state, sort_keys=True).encode(), before)
+
+    def test_marker_skips_even_validation_and_old_looking_rows(self):
+        state = self.state_with({"claude-sonnet-5-5": [0, 0, 0, 10000, 1, .002]})
+        state["prices"] = cli.PRICE_VERSION
+        before = json.dumps(state)
+        with mock.patch.object(cli, "valid_state", side_effect=AssertionError("marker must return immediately")):
+            cli.reprice_state(state)
+        self.assertEqual(json.dumps(state), before)
+
+    def test_clamp_zero_and_six_decimal_rounding(self):
+        models = {"claude-sonnet-5-5[zero]": [0, 0, 0, 10000, 1, 0],
+                  "claude-sonnet-5-5[clamp]": [0, 0, 0, 10000, 1, .00001],
+                  "claude-sonnet-5-5[round]": [0, 0, 0, 3, 1, .000002]}
+        state = self.state_with(models)
+        cli.reprice_state(state)
+        rows = state["tally"]["hours"][HOUR]["m"]
+        self.assertEqual([row[5] for row in rows.values()], [0, 0, .000002])
+        before = json.dumps(state)
+        cli.reprice_state(state)
+        self.assertEqual(json.dumps(state), before)
+
+    def test_ttl_estimate_matches_saved_session_after_cache_read_correction(self):
+        # The zero-price writes participate in the existing estimator, just as for saved_session.
+        state = self.state_with({"claude-sonnet-5-5": [0, 0, 10000, 10000, 1, .042],
+                                 "claude-opus-4-1": [0, 0, 100, 0, 1, 0]})
+        corrected = json.loads(json.dumps(state["tally"]["hours"]))
+        corrected[HOUR]["m"]["claude-sonnet-5-5"][5] = .041
+        factor = cli.cache_write_factor(corrected)
+        self.assertGreater(factor, 1.25)
+        self.assertLess(factor, 2)
+        cli.reprice_state(state)
+        for source in ("hours", "desktop", "buddy"):
+            self.assertEqual(state["tally"][source][HOUR]["m"]["claude-opus-4-1"][5],
+                             round(cli.usage_cost("claude-opus-4-1", 0, 0, 100, 0, 100 * (factor - 1.25) / .75), 6))
+
+    def test_invalid_state_is_not_changed_or_marked(self):
+        for broken in ({"files": []}, {"seen": {}}, {"tally": {"hours": []}},
+                       {"tally": {"hours": {HOUR: {"m": {MODEL: [1, 2]}}}}}):
+            state = self.state_with({"claude-sonnet-5-5": [0, 0, 0, 10000, 1, .002]})
+            state.update(broken)
+            before = json.dumps(state)
+            cli.reprice_state(state)
+            self.assertEqual(json.dumps(state), before)
+
+
 class MergeHoursTest(unittest.TestCase):
     def test_a_rescan_cannot_lose_hours_whose_logs_are_gone(self):
         old = {"100": {"m": {MODEL: [1, 2, 3, 4, 1, 0.5]}, "s": ["aaaaaaaa"]}}
@@ -521,7 +615,8 @@ class RunTest(unittest.TestCase):
         self.out = self.home / "Library" / "Application Support" / "claude-usage-widget"
         self.logs = self.home / ".claude" / "projects" / "-Users-me-work"
         self.logs.mkdir(parents=True)
-        self.env = dict(os.environ, HOME=self.tmp.name, BUDDY_TASKS_DIR=str(self.home / "tasks"))
+        self.env = dict(os.environ, HOME=self.tmp.name, BUDDY_TASKS_DIR=str(self.home / "tasks"),
+                        BUDDY_AGENT_DIR=str(self.home / "agent"))
         self.env.pop("CLAUDE_CONFIG_DIR", None)
 
     def write_log(self, path, *lines):
@@ -538,6 +633,127 @@ class RunTest(unittest.TestCase):
 
     def state(self):
         return json.loads((self.out / "tokens-state.json").read_text())
+
+    def old_price_state(self):
+        state = self.state()
+        state.pop("prices")
+        state["tally"].pop("prices")
+        for source in ("hours", "desktop", "buddy"):
+            for hour in state["tally"][source].values():
+                for model, row in hour["m"].items():
+                    if model == "claude-sonnet-5-5":
+                        row[5] = round(row[5] + row[3] * .10 / 1e6, 6)
+                    elif model == "claude-opus-4-1":
+                        row[5] = 0
+        return state
+
+    def test_fresh_old_price_and_rebuild_agree_for_all_stored_sources(self):
+        lines = [reply("sonnet", TS, model="claude-sonnet-5-5", inp=100, out=200, write=1000, read=10000),
+                 reply("opus", TS, model="claude-opus-4-1", inp=100, out=200, write=1000, read=10000)]
+        self.write_log(self.logs / "s.jsonl", *lines)
+        cowork = (self.home / "Library" / "Application Support" / "Claude" / "local-agent-mode-sessions" /
+                  "org" / "user" / "local_1" / ".claude" / "projects" / "s.jsonl")
+        self.write_log(cowork, *(reply("desktop_" + line["message"]["id"], TS,
+                                      model=line["message"]["model"], inp=100, out=200, write=1000, read=10000)
+                                for line in lines))
+        self.write_log(self.home / "agent" / "usage.jsonl",
+                       {"kind": "chat", "at": TS, "models": {
+                           model: [100, 200, 1000, 10000, 0] for model in ("claude-sonnet-5-5", "claude-opus-4-1")}})
+        fresh_summary = self.run_cli()
+        fresh = self.tally()
+        self.assertEqual(self.state()["prices"], cli.PRICE_VERSION)
+        self.assertEqual(fresh["prices"], cli.PRICE_VERSION)
+        state = self.old_price_state()
+        # Keep invented old session totals: the migration cannot split these by model.
+        for session in state["sessions"].values():
+            for row in session.values():
+                row[1] = .123456
+        (self.out / "tokens-state.json").write_text(json.dumps(state))
+        (self.out / "tokens.json").write_text(json.dumps(state["tally"]))
+        protected = ("files", "seen", "sessions", "file_identities", "open", "buddy_offset",
+                     "buddy_identity", "buddy_seen", "buddy_records")
+        before = json.dumps({key: state[key] for key in protected}, sort_keys=True).encode()
+        upgraded_summary = self.run_cli()
+        upgraded = self.state()
+        self.assertEqual(json.dumps({key: upgraded[key] for key in protected}, sort_keys=True).encode(), before)
+        for source in ("hours", "desktop", "buddy"):
+            self.assertEqual(upgraded["tally"][source], fresh[source])
+        # With no TTL split in retained rows, the estimator clamps to 5-minute writes here,
+        # matching these logs; a real mixed-TTL row instead gets the estimated share.
+        for period in ("all", "ytd"):
+            self.assertEqual(upgraded_summary["periods"]["list"][period]["value"],
+                             fresh_summary["periods"]["list"][period]["value"])
+        self.run_cli()
+        for key, value in upgraded.items():
+            if key != "tally":
+                self.assertEqual(self.state()[key], value)
+        for source in ("hours", "desktop", "buddy"):
+            self.assertEqual(self.tally()[source], fresh[source])
+        self.run_cli("--rebuild")
+        for source in ("hours", "desktop", "buddy"):
+            self.assertEqual(self.tally()[source], fresh[source])
+
+    def test_reprice_happens_before_new_replies_and_marker_prevents_repetition(self):
+        log = self.logs / "s.jsonl"
+        self.write_log(log, reply("old", TS, model="claude-sonnet-5-5", write=0, read=10000))
+        self.run_cli()
+        fresh_cost = self.tally()["hours"][HOUR]["m"]["claude-sonnet-5-5"][5]
+        state = self.old_price_state()
+        (self.out / "tokens-state.json").write_text(json.dumps(state))
+        with log.open("a") as f:
+            f.write(json.dumps(reply("new", TS, model="claude-sonnet-5-5", write=0, read=10000)) + "\n")
+        self.run_cli()
+        self.assertEqual(self.tally()["hours"][HOUR]["m"]["claude-sonnet-5-5"][5], 2 * fresh_cost)
+        state = self.state()
+        state["tally"]["hours"][HOUR]["m"]["claude-sonnet-5-5"][5] = 1.0
+        (self.out / "tokens-state.json").write_text(json.dumps(state))
+        self.run_cli()
+        self.assertEqual(self.tally()["hours"][HOUR]["m"]["claude-sonnet-5-5"][5], 1.0)
+
+    def test_unmarked_backup_reprices_after_corrupt_checkpoint(self):
+        self.write_log(self.logs / "s.jsonl", reply("old", TS, model="claude-sonnet-5-5", read=10000))
+        self.run_cli()
+        fresh = self.tally()["hours"]
+        old = self.old_price_state()
+        for corrupt in ('{broken', '{"files":[],"seen":[]}',
+                        '{"files":{},"seen":[],"tally":{"hours":[]}}'):
+            with self.subTest(corrupt=corrupt):
+                (self.out / "tokens-state.json.bak").write_text(json.dumps(old))
+                (self.out / "tokens-state.json").write_text(corrupt)
+                self.run_cli()
+                self.assertEqual(self.tally()["hours"], fresh)
+                self.assertEqual(self.state()["prices"], cli.PRICE_VERSION)
+                self.assertEqual(json.loads((self.out / "tokens-state.json.bak").read_text()), old)
+                self.run_cli()
+                self.assertEqual(self.tally()["hours"], fresh)
+
+    def test_legacy_ui_rows_reprice_once_and_archive_stays_unchanged(self):
+        self.out.mkdir(parents=True)
+        original = {"hours": {HOUR: {"m": {"claude-sonnet-5-5": [0, 0, 0, 10000, 1, .002]}, "s": []}},
+                    "archive": {"days": {"2026-09-01": {"m": {"claude-sonnet-5-5": [0, 0, 0, 10000, 0, .002]}}}}}
+        raw_archive = '{"stats":{}, "prompts":{}}\n'
+        (self.out / "archive.json").write_text(raw_archive)
+        (self.out / "tokens.json").write_text(json.dumps(original))
+        (self.out / "tokens-state.json").write_text(json.dumps({"v": cli.VERSION, "files": {}, "seen": []}))
+        self.run_cli()
+        self.assertEqual(self.tally()["hours"][HOUR]["m"]["claude-sonnet-5-5"][5], .001)
+        self.assertEqual(self.tally()["archive"], original["archive"])
+        self.assertEqual((self.out / "archive.json").read_text(), raw_archive)
+        # Lose both checkpoints: the published copy's own marker must protect its rows.
+        (self.out / "tokens-state.json").write_text('{broken')
+        (self.out / "tokens-state.json.bak").write_text('{broken')
+        self.run_cli()
+        self.assertEqual(self.tally()["hours"][HOUR]["m"]["claude-sonnet-5-5"][5], .001)
+
+    def test_invalid_legacy_ui_rows_are_not_repriced_or_marked(self):
+        self.out.mkdir(parents=True)
+        invalid = json.dumps({"hours": {HOUR: {"m": {"claude-sonnet-5-5": [0, 0, 0, 10000, 1, .002]}, "s": []}},
+                              "desktop": []})
+        (self.out / "tokens.json").write_text(invalid)
+        result = subprocess.run(["/usr/bin/python3", CLI], env=self.env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.out / "tokens.json").read_text(), invalid)
+        self.assertFalse((self.out / "tokens-state.json").exists())
 
     def test_replacement_logs_and_append(self):
         for mode in ("equal", "larger", "regrow", "append"):

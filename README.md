@@ -69,7 +69,9 @@ keeping logged hours and adding only the unlogged remainder of a larger daily to
 - **Copy** at the right of the Tokens and History legends copies unrounded tab-separated values,
   ISO window dates, units and coverage flags to the clipboard
 - **API value** is what those tokens would cost at Anthropic's API list prices. It's a
-  sense of scale; a Pro or Max plan doesn't charge per token
+  sense of scale; a Pro or Max plan doesn't charge per token.
+  Usage counted by versions before 1.19 is repriced once on update to the current list
+  prices (Sonnet 5.5 cache reads and models that had no price); per-session totals are not.
 
 **Plan limits** plots your plan percentages like a stock chart:
 
