@@ -1,7 +1,7 @@
 {
   "releases": [
     {
-      "version": "next",
+      "version": "1.19.0",
       "title": "Honest Numbers",
       "summary": "Usage totals you can click, a way to see past cache reads, and numbers that say when they're old or partial. Buddy also reads text aloud.",
       "hero": {
