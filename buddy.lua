@@ -142,6 +142,8 @@ local Chat = dofile(DIR .. "/chat.lua") -- the chat panel, and the transcript it
 local Voice = dofile(DIR .. "/voice.lua").configure(CFG)
 -- Read aloud: the text you've selected in any app (selection.lua). On M: see the limit below.
 M.SEL = dofile(DIR .. "/selection.lua")
+-- Tile my sessions: every Claude Code window side by side on the tall screen (tile.lua).
+M.TILE = dofile(DIR .. "/tile.lua")
 -- The AIs on the usage card (providers.lua) and the words for them, for /usage and chat.
 -- On M: buddy.lua is at the 200-local limit.
 M.providers = dofile(DIR .. "/providers.lua")
@@ -653,6 +655,38 @@ function M.bindReadKey()
     M.readKey, M.readLabel = bound, M.SEL.label(mods, key)
   else
     print("ClaudeBuddy: read_aloud in config.lua isn't a shortcut I can use: " .. tostring(bound or "another app may have it"))
+  end
+end
+
+-- Tile my sessions: every Claude Code window onto the tall screen, each in view (tile.lua).
+-- The shortcut (config.lua's tile_sessions) and the right-click menu both come here.
+-- Nothing to say when it worked, the windows moving says it; why, when it didn't.
+function M.tileSessions()
+  local ok, n, why = pcall(M.TILE.tile, { screen = M.TILE.screenWanted(CFG.tile_sessions) })
+  if not ok then
+    print("ClaudeBuddy: tiling sessions failed: " .. tostring(n))
+    return say("I couldn't move the windows. Does " .. (M.app.hostName and M.app.hostName() or "Hammerspoon")
+      .. " have Accessibility?", "user")
+  end
+  if n == 0 then
+    return say(why == "screen" and "I can't find a screen to put them on." or "No Claude Code windows are open.", "user")
+  end
+end
+
+-- config.lua: tile_sessions = true (Control-Option-Command-T), your own keys like
+-- "ctrl+alt+s", or { key = ..., screen = "part of a screen's name" }. Off unless set.
+function M.bindTileKey()
+  if M.tileKey then M.tileKey:delete(); M.tileKey = nil end
+  M.tileLabel = nil
+  local spec = M.TILE.keySpec(CFG.tile_sessions)
+  if not spec then return end
+  local mods, key = M.SEL.parseKey(spec)
+  local ok, bound = false, key
+  if mods then ok, bound = pcall(hs.hotkey.bind, mods, key, function() M.tileSessions() end) end
+  if ok and bound then
+    M.tileKey, M.tileLabel = bound, M.SEL.label(mods, key)
+  else
+    print("ClaudeBuddy: tile_sessions in config.lua isn't a shortcut I can use: " .. tostring(bound or "another app may have it"))
   end
 end
 
@@ -1549,6 +1583,8 @@ function SUB.main()
   items[#items + 1] = { title = "-" }
   items[#items + 1] = { title = "New Claude Code session", menu = sub }
   items[#items + 1] = { title = "How are my Claude sessions?", fn = sessionReport }
+  items[#items + 1] = { title = "Tile my Claude sessions" .. (M.tileLabel and ("  " .. M.tileLabel) or ""),
+    fn = function() M.tileTimer = hs.timer.doAfter(0.15, M.tileSessions) end }
   local taskMenu = TK.lib and TK.menu()
   if taskMenu then items[#items + 1] = { title = "Task sessions", menu = taskMenu } end
   items[#items + 1] = { title = "How's my usage?", fn = usageReport }
@@ -3321,6 +3357,7 @@ function M.start()
   end
   if NC then M.noticeTimer = hs.timer.doEvery(5, NC.poll) end
   M.bindReadKey()
+  M.bindTileKey()
   return M
 end
 

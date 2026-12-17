@@ -408,6 +408,18 @@ and its site. Up to about twenty minutes at a time. Apps that tell macOS what is
 presses Copy for you and puts your clipboard back straight after, so a clipboard manager will
 see that copy. Needs Accessibility (see Permissions).
 
+**Tile my sessions.** With a pile of Claude Code sessions open, one shortcut puts every one
+of them on your tall screen (a monitor turned on its side; with none, the biggest screen),
+side by side in a grid, so each one is in view and none hides behind another. Two sessions
+get two big tiles; a hundred get a hundred small ones, and they still all fit. Plain shells
+stay where they are, minimized sessions come back, and the oldest session goes top-left, so
+pressing it again puts each one back in the same place. Add `tile_sessions = true` to
+`config.lua` for Control-Option-Command-T, name your own keys
+(`tile_sessions = "ctrl+alt+t"`), or pick the screen by part of its name
+(`tile_sessions = { screen = "DELL" }`); right-click Buddy > **Tile my Claude sessions** works
+either way. It knows a session by Claude Code's ✳ or spinner in the window title (Terminal,
+Ghostty, iTerm2, Warp). Needs Accessibility (see Permissions).
+
 **When he goes quiet or deaf.** macOS sometimes changes the audio setup under him in the middle
 of a line (another app starts using the microphone, a device comes or goes). He starts that line
 again from where it stopped, and restarts a microphone that has gone silent; the console notes

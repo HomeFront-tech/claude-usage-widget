@@ -99,7 +99,7 @@ return function(dir, cfg, opts)
   local data = (os.getenv("TMPDIR") or "/tmp/"):gsub("/$", "") .. "/buddy-sandbox-" .. hs.host.uuid()
   hs.fs.mkdir(data)
   local real = { ["skins.lua"] = true, ["halloween.lua"] = true, ["skits.lua"] = true,
-    ["screen_position.lua"] = true, ["privacy.lua"] = true, ["personality.lua"] = true, ["setup.lua"] = true, ["voice.lua"] = true, ["speech.lua"] = true, ["providers.lua"] = true, ["keys.lua"] = true, ["usage_poll.lua"] = true, ["selection.lua"] = true,
+    ["screen_position.lua"] = true, ["privacy.lua"] = true, ["personality.lua"] = true, ["setup.lua"] = true, ["voice.lua"] = true, ["speech.lua"] = true, ["providers.lua"] = true, ["keys.lua"] = true, ["usage_poll.lua"] = true, ["selection.lua"] = true, ["tile.lua"] = true,
     ["facts.lua"] = function(K) return function() return K.new(data .. "/facts.json") end end,
     ["chatter.lua"] = function(K) return function(o) -- remembered pairs in the scratch folder, no wobble in the waits
       local c = {}

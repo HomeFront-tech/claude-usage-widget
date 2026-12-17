@@ -46,6 +46,14 @@ return {
   -- read_aloud = true,
   -- read_aloud = "ctrl+alt+s",
 
+  -- Tile my sessions: one shortcut puts every Claude Code window on your tall screen (a
+  -- monitor turned on its side; with none, the biggest screen), side by side in a grid so
+  -- each one is in view, however many there are. true = Control-Option-Command-T, or name
+  -- your own keys, and the screen by part of its name. Off unless set; right-click > Tile
+  -- my Claude sessions works either way. Needs Accessibility.
+  -- tile_sessions = true,
+  -- tile_sessions = { key = "ctrl+alt+t", screen = "DELL" },
+
   -- What's going on: every few hours Buddy reads headline feeds, and the brain picks light
   -- topics (no tragedies or politics) and writes fresh lines from them. Needs a brain; off
   -- unless set. share = how often a canned line gives way to a fresh one (0 to 1).
