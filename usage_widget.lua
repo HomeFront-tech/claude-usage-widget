@@ -810,7 +810,12 @@ local function claudeSection(els, now)
   els[#els + 1] = { type = "text", text = txt("Claude", 14, C.text, "left", true), frame = { x = PAD, y = 12, w = 64, h = 20 } }
   els[#els + 1] = { type = "text", text = txt(status, 11, stale and C.warn or C.dim, "right"), frame = { x = PAD + 72, y = 15, w = W - 2 * PAD - 72, h = 16 } }
 
-  local y = strip(els, 44)
+  local y = 44
+  if M.callLine then -- a Claude Code voice call is live (voice_call.lua)
+    els[#els + 1] = { type = "text", text = txt(M.callLine, 12, C.hot, "left", true), frame = { x = PAD, y = y - 6, w = W - 2 * PAD, h = 18 } }
+    y = y + 16
+  end
+  y = strip(els, y)
   local tk = M.tokens
   if tk and (tk.tokens24h or 0) > 0 then
     local line = string.format("24h: %s tokens · %d replies · ≈%s", big(tk.tokens24h), tk.replies24h or 0, Value.money(tk.cost24h or 0))
@@ -923,6 +928,7 @@ function M.inject(state)
   if state.lastError ~= nil then lastError = v(state.lastError) end
   if state.tokens ~= nil then M.tokens = v(state.tokens) end
   if state.tokenHealth ~= nil then M.tokenHealth = state.tokenHealth end
+  if state.callLine ~= nil then M.callLine = v(state.callLine) end
   if state.gap ~= nil then M.gap = v(state.gap) end
   if state.settings ~= nil then S = state.settings end
   if state.results ~= nil or state.errors ~= nil then
@@ -1236,6 +1242,12 @@ function M.start()
     M.menubar = dofile(DIR .. "/menubar.lua").start({ usage = M, app = App, dir = DIR, ide = M.ide,
       buddy = function() return ClaudeBuddy end })
     render()
+  end
+  if CFG.voice_call == true then -- "● On a voice call" while a Claude Code voice call is live
+    M.voiceCall = dofile(DIR .. "/voice_call.lua").watch({ onChange = function(text)
+      M.callLine = text
+      render()
+    end })
   end
   M.tickTimer = hs.timer.doEvery(TICK, render)
   M.screenWatcher = hs.screen.watcher.new(function()

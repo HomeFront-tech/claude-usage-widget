@@ -1315,22 +1315,30 @@ end
 
 local function shq(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
 
+-- The throwaway script behind newSession: cd to dir, then Claude Code, with `prompt` as
+-- its first prompt when given (a slash command such as "/voice call" runs at once).
+function M.sessionScript(path, dir, prompt)
+  local arg = prompt and (" " .. shq(prompt)) or ""
+  return table.concat({ "#!/bin/zsh\nrm -f ", shq(path), "\ncd ", shq(dir), " || exit 1\n",
+    "command -v claude >/dev/null && exec claude", arg, "\nexec \"$HOME/.local/bin/claude\"", arg, "\n" })
+end
+
 -- A new Terminal window running Claude Code in dir (home by default). A throwaway
--- .command file needs no Automation permission, unlike AppleScript.
-local function newSession(dir)
-  dir = dir or HOME
+-- .command file needs no Automation permission, unlike AppleScript. opts.prompt: its first
+-- prompt; opts.lines: what Buddy says.
+local function newSession(dir, opts)
+  dir, opts = dir or HOME, opts or {}
   local tmp = hs.fs.temporaryDirectory() or "/tmp/"
   if tmp:sub(-1) ~= "/" then tmp = tmp .. "/" end
   local path = string.format("%sclaude-buddy-%d.command", tmp, math.floor(now() * 1000))
   local f = io.open(path, "w")
   if not f then return say("Couldn't open a terminal. Hmm.", "user") end
-  f:write("#!/bin/zsh\nrm -f ", shq(path), "\ncd ", shq(dir), " || exit 1\n",
-    "command -v claude >/dev/null && exec claude\nexec \"$HOME/.local/bin/claude\"\n")
+  f:write(M.sessionScript(path, dir, opts.prompt))
   f:close()
   hs.execute("chmod +x " .. shq(path))
   hs.task.new("/usr/bin/open", nil, { "-a", TERMINAL_APP, path }):start()
   doAction("joy", 1.6)
-  say(pick({ "New Claude, coming up!", "Spinning up a fresh Claude!", "Fresh session. Let's go!" }), "user")
+  say(pick(opts.lines or { "New Claude, coming up!", "Spinning up a fresh Claude!", "Fresh session. Let's go!" }), "user")
 end
 
 -- Folders for "New Claude Code session in…": config.lua `projects`, or the most
@@ -1556,12 +1564,21 @@ function SUB.voice()
   return sub
 end
 
+-- Home, then each folder in dirs: one item each that opens a session there with opts.
+function SUB.folders(dirs, opts)
+  local sub = { { title = "Home folder", fn = function() newSession(HOME, opts) end } }
+  for _, p in ipairs(dirs) do
+    sub[#sub + 1] = { title = p:match("([^/]+)$"), fn = function() newSession(p, opts) end }
+  end
+  return sub
+end
+
+SUB.VOICE_CALL = { prompt = "/voice call", lines = { "Calling Claude!", "Ringing Claude now.", "Starting your call!" } }
+
 -- The right-click menu's items; the menu bar shows them too, under Buddy.
 function SUB.main()
-  local sub = { { title = "Home folder", fn = function() newSession(HOME) end } }
-  for _, p in ipairs(projectDirs()) do
-    sub[#sub + 1] = { title = p:match("([^/]+)$"), fn = function() newSession(p) end }
-  end
+  local dirs = projectDirs()
+  local sub = SUB.folders(dirs)
   local items = {}
   if Brain then
     items[#items + 1] = { title = "Chat with me", fn = openChat }
@@ -1582,6 +1599,9 @@ function SUB.main()
   items[#items + 1] = { title = "Tell me a joke", fn = tellJoke }
   items[#items + 1] = { title = "-" }
   items[#items + 1] = { title = "New Claude Code session", menu = sub }
+  if CFG.voice_call == true then -- a new session with Claude Code's voice call already on
+    items[#items + 1] = { title = "Start a voice call", menu = SUB.folders(dirs, SUB.VOICE_CALL) }
+  end
   items[#items + 1] = { title = "How are my Claude sessions?", fn = sessionReport }
   items[#items + 1] = { title = "Tile my Claude sessions" .. (M.tileLabel and ("  " .. M.tileLabel) or ""),
     fn = function() M.tileTimer = hs.timer.doAfter(0.15, M.tileSessions) end }
