@@ -17,14 +17,17 @@ M.MAX_LABEL = 28
 local function basename(p) return (p or ""):match("([^/]+)/*$") end
 
 -- `ps -axo pid=,ppid=,command=` output -> { { pid = n, ppid = n }, ... } for every call
--- helper. Only a program named claude with the flag as a whole argument counts, so a grep
--- or pgrep for the flag is never taken for a call.
+-- helper. Only claude itself (named claude, or an older build named by its version) with the
+-- flag as its first argument counts, so a grep for the flag, or a session whose prompt
+-- mentions it, is never taken for a call.
+local function isClaude(exe) return basename(exe) == "claude" or exe:match("/claude/versions/[%d.]+$") ~= nil end
+
 function M.parse(out)
   local calls = {}
   for line in (out or ""):gmatch("[^\n]+") do
     local pid, ppid, cmd = line:match("^%s*(%d+)%s+(%d+)%s+(.+)$")
-    local exe = cmd and cmd:match("^(%S+)")
-    if exe and basename(exe) == "claude" and (" " .. cmd .. " "):find(" " .. M.FLAG .. " ", 1, true) then
+    local exe, first = (cmd or ""):match("^(%S+)%s+(%S+)")
+    if exe and isClaude(exe) and first == M.FLAG then
       calls[#calls + 1] = { pid = tonumber(pid), ppid = tonumber(ppid) }
     end
   end
@@ -67,11 +70,13 @@ end
 -- Look now; cb(text or nil). One look at a time.
 function M.look(cb)
   if M.task and M.task:isRunning() then return end
-  M.task = hs.task.new("/bin/ps", function(code, out)
-    M.task = nil
+  local task
+  task = hs.task.new("/bin/ps", function(code, out)
+    if M.task == task then M.task = nil end -- a late reply never drops a newer look
     cb(code == 0 and M.text(out, M.home) or nil)
   end, { "-axo", "pid=,ppid=,command=" })
-  if not M.task:start() then M.task = nil end
+  M.task = task
+  if not task:start() then M.task = nil end
 end
 
 -- Look every few seconds and call onChange(text or nil) when the answer changes.

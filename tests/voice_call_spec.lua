@@ -13,14 +13,18 @@ return function(t, dir)
     "  301   299 grep --voice-call-helper",
     "  302   299 /opt/tools/notclaude --voice-call-helper",
     "  303   299 claude --voice-call-helper-other",
+    "  304   299 claude why is --voice-call-helper running?",
+    "  305   299 " .. CLAUDE .. " --resume abc --voice-call-helper",
   }, "\n")
   local calls = VC.parse(ps)
-  t.eq(#calls, 1, "one call: only claude itself with the flag counts")
+  t.eq(#calls, 1, "one call: only claude itself with the flag first counts, not a prompt that mentions it")
   t.eq(calls[1] and calls[1].pid, 201, "the helper's pid")
   t.eq(calls[1] and calls[1].ppid, 200, "and its session's pid")
   t.eq(#VC.parse(""), 0, "nothing running: no call")
   t.eq(#VC.parse(nil), 0, "no ps output: no call")
   t.eq(#VC.parse("  9  1 claude --voice-call-helper"), 1, "a bare claude on the PATH counts too")
+  t.eq(#VC.parse("  9  1 /Users/someone/.local/share/claude/versions/2.1.300 --voice-call-helper"), 1,
+    "an older build named by its version counts too")
 
   -- naming the session
   local home = t.tmpdir()
