@@ -150,4 +150,16 @@ return function(t, dir)
     tokenHealth = {}, gap = false, results = {}, errors = {} })
   claudeOnly("Claude-only card text after other AIs")
   t.eq(#W.otherRows, 0, "no Other AIs rows for Claude only")
+
+  -- a live Claude Code voice call (voice_call.lua): one line under the header, pushing the rest down
+  local plain, plainH = W.elements(now)
+  W.inject({ callLine = "● On a voice call · garden" })
+  local els, h = W.elements(now)
+  t.eq(table.concat(texts(els), "|"), "Claude|Max · just now|● On a voice call · garden|" .. CLAUDE_TEXT:sub(#"Claude|Max · just now|" + 1),
+    "the call line comes right after the header")
+  t.eq(h, plainH + 16, "and the card grows to fit it")
+  W.inject({ callLine = false })
+  claudeOnly("the line goes when the call ends")
+  t.eq(select(2, W.elements(now)), plainH, "and the card shrinks back")
+  t.ok(plain, "card drawn")
 end

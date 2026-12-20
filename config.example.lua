@@ -46,6 +46,11 @@ return {
   -- read_aloud = true,
   -- read_aloud = "ctrl+alt+s",
 
+  -- Claude Code voice calls: the card shows "● On a voice call" while one is live, and
+  -- right-click > Start a voice call opens a new session with `/voice call` already on.
+  -- Buddy only watches: mute and hang up in the session. Off unless set; needs a claude.ai login.
+  -- voice_call = true,
+
   -- What's going on: every few hours Buddy reads headline feeds, and the brain picks light
   -- topics (no tragedies or politics) and writes fresh lines from them. Needs a brain; off
   -- unless set. share = how often a canned line gives way to a fresh one (0 to 1).
