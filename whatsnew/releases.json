@@ -1,7 +1,7 @@
 {
   "releases": [
     {
-      "version": "next",
+      "version": "1.20.0",
       "title": "On a Call",
       "summary": "The card shows when a Claude Code voice call is live, Buddy can start one for you, and one shortcut tiles all your Claude sessions.",
       "hero": {
