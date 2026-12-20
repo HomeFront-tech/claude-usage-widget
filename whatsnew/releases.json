@@ -1,6 +1,59 @@
 {
   "releases": [
     {
+      "version": "next",
+      "title": "On a Call",
+      "summary": "The card shows when a Claude Code voice call is live, Buddy can start one for you, and one shortcut tiles all your Claude sessions.",
+      "hero": {
+        "skin": "classic",
+        "wave": true,
+        "lines": [
+          "I got updated!",
+          "Ring ring. It's Claude.",
+          "All your sessions, lined up neatly."
+        ]
+      },
+      "slides": [
+        {
+          "title": "On a voice call",
+          "text": "While a Claude Code voice call is live, the card shows a red line with the session's name. Right-click Buddy and pick Start a voice call to open a session with the call already on. Add voice_call = true to config.lua.",
+          "scene": {
+            "kind": "card",
+            "rows": [
+              {
+                "label": "● On a voice call",
+                "value": "garden",
+                "sub": "Gone when you hang up"
+              },
+              {
+                "label": "Start a voice call",
+                "value": "Pick a folder",
+                "sub": "Runs /voice call for you"
+              }
+            ]
+          }
+        },
+        {
+          "title": "Tile my sessions",
+          "text": "One shortcut puts every Claude Code window on your tall screen in a grid, oldest top-left. Add tile_sessions = true to config.lua for Control-Option-Command-T, or right-click Buddy > Tile my Claude sessions.",
+          "scene": {
+            "kind": "bubble",
+            "skin": "classic",
+            "line": "Every session where you can see it!"
+          }
+        }
+      ],
+      "notes": {
+        "new": [
+          "The card shows \"On a voice call\" and the session's name while a Claude Code voice call is live (voice_call = true).",
+          "Right-click > Start a voice call opens a new session in the folder you pick with the call already on.",
+          "Tile my sessions puts every Claude Code window on your tall screen in a grid that always fits (tile_sessions = true, or right-click > Tile my Claude sessions)."
+        ],
+        "better": [],
+        "fixed": []
+      }
+    },
+    {
       "version": "1.19.0",
       "title": "Honest Numbers",
       "summary": "Usage totals you can click, a way to see past cache reads, and numbers that say when they're old or partial. Buddy also reads text aloud.",
