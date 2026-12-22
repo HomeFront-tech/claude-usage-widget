@@ -44,65 +44,61 @@ elsewhere open in your browser. Off unless set; see `config.example.lua`.
 their own permissions, apart from whatever else you run in Hammerspoon (see
 [Claude Buddy.app](#claude-buddyapp)).
 
-**The usage chart** opens when you click the card. **Tokens** and **Plan limits** come in
-**1D / 5D / 1M / ALL** ranges with a hover readout; **History** shows your whole account.
+**The usage window** opens when you click the card. It has four pages, no title bar (its own
+red, yellow and green dots sit in the corner), and opens at once because the page loads quietly
+after start.
 
-**Tokens** combines Claude Code and Cowork logs with available archived daily totals,
-keeping logged hours and adding only the unlogged remainder of a larger daily total:
+**Overview** is the quick look: each plan limit, today's tokens, the last two weeks, which models
+did the work, and the totals for 7 days, this month, 30 days and all time.
 
-![Tokens chart](docs/tokens.png)
+![Overview page](docs/chart.png)
 
-- **All tokens** stacked by type (cache read, output, input, cache write), or
-  **Output**, **API value** and **Replies** stacked by model
-- Totals for the range: input, output, cache write and read, replies, sessions, the
-  busiest hour or day, and the change from the previous period
-- **Today**, **7 days**, **This month**, **30 days**, and **All recorded** totals select
-  matching chart windows. Calendar boundaries use local time; archive remainders sit at
-  noon UTC with estimated type splits (≈). Windows cutting those UTC days are partial
-  (≥), since the remainder’s true hours are unknown. Logged replies and sessions remain
-  at their recorded hours; History keeps its existing monthly allocation
-- **Cache reads: shown / hidden** excludes reads from token figures while keeping their
-  API value. The window and toggle are remembered
-- **Cache hit** and **Blended rate** (US$ per million tokens, including cache reads),
-  with equal-length previous-window changes only with complete Claude Code coverage
-- A table by model sorts and calculates shares by the selected metric
-- **Copy** at the right of the Tokens and History legends copies unrounded tab-separated values,
-  ISO window dates, units and coverage flags to the clipboard
+- Each limit shows how full it is, when it resets, and about where it will be by then at your
+  recent speed. The white mark is how much of that window's time has passed
+- Bars and the ring are coloured by model. A family keeps its colour, and older versions are a
+  deeper shade of it
+
+**Tokens** goes deeper into one period: **Today**, **7 days**, **This month**, **30 days** or
+**All time**, counted as **Tokens**, **Output**, **API value** or **Replies**.
+
+![Tokens page](docs/tokens.png)
+
+- It combines Claude Code and Cowork logs with archived daily totals, keeping logged hours and
+  adding only the unlogged remainder of a larger daily total. Days use local time; a remainder
+  sits at noon UTC with an estimated split (≈), and a period that cuts such a day is a
+  minimum (≥)
+- What the tokens were (cache read, cache write, output, input), replies, sessions, the busiest
+  hour or day, the share **found in cache** and the average **price per million**, with the change
+  from the time before when that is fully recorded
+- **Count cache reads** off leaves them out of token counts, but not out of API value
+- A table by model. **Copy table** puts unrounded tab-separated values, window dates, units and
+  coverage flags on the clipboard
 - **API value** is what those tokens would cost at Anthropic's API list prices. It's a
   sense of scale; a Pro or Max plan doesn't charge per token.
   Usage counted by versions before 1.19 is repriced once on update to the current list
   prices (Sonnet 5.5 cache reads and models that had no price); per-session totals are not.
 
-**Plan limits** plots your plan percentages like a stock chart:
-
-![Plan limits chart](docs/chart.png)
-
-- Candlesticks per period (green when usage went up, red when a reset dropped it),
-  with a **burn** pane underneath showing how much you used in each period
-- Tabs for each limit (session, week, per model)
-- A moving average, the current value tagged on the axis, dotted lines where limits
-  reset, and a crosshair that reads out each candle
-- **At this pace**: where you'll land by the next reset at your current rate, or when
-  you'll hit 100% if that comes first
+**Limits** follows one plan limit (click a card to pick it): this session or week so far, an
+even-pace line, where your recent speed takes you by the reset, and how full each earlier
+session or week got. Dashed parts are times with no checks.
 
 Plan-limit history starts the day you install it: the card saves a point every time it
 checks (every 5 minutes while your Mac is awake).
 
-**History** is everything back to your first day, a bar per day with a table by month:
+**History** is everything back to your first day: a bar per month, a square per day and a table:
 
-![History chart](docs/history.png)
+![History page](docs/history.png)
 
-- **Tokens** and **API value** by model, or **Prompts** typed per day
-- A strip under the bars showing when you had a paid plan, with a dot on each payment
+- **Tokens** and **API value** by model, or **Prompts** typed
 - Month by month: plan, what you paid, prompts, sessions, tokens, output, API value,
   and where the numbers came from (logs, Claude Code's daily stats, an estimate, or a
   partial backup)
-- Faded bars are estimates. Claude Code's daily stats keep a total per model, so the
+- Paler marks are estimates. Claude Code's daily stats keep a total per model, so the
   split into token types (and so the API value) follows that model's lifetime mix. Days
   from before Claude Code kept tokens per day get the rest of its lifetime totals,
   spread by how busy each day was
 - **Partial** days hold only what a backup kept, so they may have been busier
-- A dashed stub marks a day you typed prompts but no token numbers survive. Nothing is
+- A dashed square marks a day you typed prompts but no token numbers survive. Nothing is
   filled in: a total with holes in it shows **≥**, a minimum, and says how many active
   days are missing. The card's API value says the same for any period with such days
 
@@ -254,8 +250,7 @@ Christmas skits, and the buddy wears a Santa suit if it was in its Classic look.
 **Christmas** turns it off or on; `christmas = true` or `false` in config.lua forces it.
 
 **Usage window.** The page loads quietly after start, so a click on the card shows it at once
-(`chart_ready = false` loads it on the click instead). Every tab has your plan limits on top; the
-white mark is how much of that window has passed. Claude Code before 2.1.354 counted long
+(`chart_ready = false` loads it on the click instead). Claude Code before 2.1.354 counted long
 replies two or three times in its own `/stats`; history taken from there is brought down to
 one count per reply and marked as estimated.
 
@@ -683,7 +678,7 @@ On first start the buddy opens a setup wizard to get to know you:
    yellow and red levels, and whether Buddy tells you when one turns red.
 5. **Older history**: what Claude Code still has on your Mac from before its logs were
    cleaned up (days of daily totals, prompts and since when), and whether to bring it
-   into the chart's History tab. Off until you turn it on.
+   into the usage window's History page. Off until you turn it on.
 6. **Brain**: Auto, a named Claude model, Ollama or plain rules.
 7. **Your apps**: everything installed, with your most-used apps first. Choose Auto
    reactions, pick a mood, or mark an app Never look.
@@ -897,7 +892,7 @@ Leave the `grok` table out and none of this happens.
   `providers.lua` lists the AIs and the rules they share, and `usage_poll.lua` runs each
   one on its own timer.
 - Each check is appended to `~/Library/Application Support/claude-usage-widget/history.jsonl`
-  (time, percentages, plan name and extra-usage dollars). The chart reads the last 90 days; older checks move to
+  (time, percentages, plan name and extra-usage dollars). The usage window reads the last 90 days; older checks move to
   `history-old.jsonl` and are kept.
 - `bin/claude-tokens` reads Claude Code's logs (`~/.claude*/projects/**/*.jsonl`) and
   keeps only numbers: each reply's time, model, token counts and session. It never
@@ -917,11 +912,15 @@ Leave the `grok` table out and none of this happens.
   version of the stats cache is copied to `archive/`. `claude-tokens --scan` shows what
   it would bring in without changing anything; the wizard runs that.
 - Each run also works out the API value line's periods: dollars per period (combined the
-  way the History tab does), what you paid for them, and how much such periods usually
+  way the History page does), what you paid for them, and how much such periods usually
   vary. `value.lua` turns that into the card's line and decides when a new comparison is
   due; `comparisons.lua` is the built-in list for when Buddy's brain can't write one.
-- `chart.lua` and `chart.html` draw the chart views in a Hammerspoon web view, with no
-  outside libraries. Nothing leaves your Mac.
+- `chart.lua` and `chart.html` are the usage window: a Hammerspoon web view with no outside
+  libraries. Nothing leaves your Mac. `frame.lua` gives it, the Wardrobe, setup and What's New
+  their shape without a title bar: the dots, moving, resizing and shortcuts.
+- The card is real macOS glass on macOS 26 and later in Claude Buddy.app: `app/glass.m` (built by
+  `app/glass.sh` on the Mac like the Dock menu helper, loaded by `glass.lua`) puts Apple's glass
+  view behind the card's drawing. Without the tools, or on an older macOS, the card is painted.
 - `buddy.lua` reads the front app, its window title, your mouse position and idle time,
   then picks a mood from the rules. It animates at 12 fps, uses about 2–4% CPU, and
   pauses when your screens sleep.

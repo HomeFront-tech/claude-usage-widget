@@ -8,21 +8,21 @@
 <style>/*__THEME__*/</style>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; }
-  body { background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  body { background: var(--page); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
     -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; }
-  main { display: flex; flex-direction: column; height: 100vh; padding-top: 32px; } /* room for the window's title bar */
-  header { display: flex; align-items: center; gap: 16px; padding: 16px 24px 8px; flex: none; }
+  main { display: flex; flex-direction: column; height: 100vh; }
+  header { display: flex; align-items: center; gap: 16px; padding: 44px 32px 8px; flex: none; }
   #buddy { width: 132px; height: 96px; image-rendering: pixelated; flex: none; }
   .dots { display: flex; gap: 8px; margin-left: auto; }
   .dots span { width: 8px; height: 8px; border-radius: 4px; background: var(--edge); transition: background .2s, width .2s; }
   .dots span.on { background: var(--accent); width: 24px; }
-  section { display: none; flex: 1; min-height: 0; overflow: auto; padding: 4px 24px 24px; }
+  section { display: none; flex: 1; min-height: 0; overflow: auto; padding: 4px 32px 24px; }
   section.on { display: flex; flex-direction: column; }
   section.on > * { flex-shrink: 0; }
-  h1 { font: 500 26px/1.2 ui-serif, "New York", Georgia, serif; margin: 4px 0 8px; letter-spacing: -.02em; }
+  h1 { font: 700 32px/1.2 ui-serif, "New York", Georgia, serif; margin: 4px 0 8px; letter-spacing: -.02em; }
   p.lead { color: var(--dim); margin: 0 0 20px; }
   label.field { display: block; font-weight: 600; margin: 16px 0 8px; }
-  .hint { color: var(--dim); font-size: 12px; line-height: 1.5; margin-top: 8px; overflow-wrap: anywhere; }
+  .hint { color: var(--dim); font-size: 13.5px; line-height: 1.5; margin-top: 8px; overflow-wrap: anywhere; }
   input[type=text], input[type=search], input[type=password], input[type=number], select {
     font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--edge);
     border-radius: 8px; padding: 8px 12px; width: 100%; min-height: 36px; user-select: text; -webkit-user-select: text;
@@ -36,7 +36,7 @@
   .check .txt { flex: 1; min-width: 0; }
   .check b { display: block; margin-bottom: 4px; }
   .check .pill, .check .btn { flex: none; }
-  .pill { font-size: 12px; line-height: 1.5; font-weight: 600; padding: 2px 8px; border: 1px solid var(--edge);
+  .pill { font-size: 13.5px; line-height: 1.5; font-weight: 600; padding: 2px 8px; border: 1px solid var(--edge);
     border-radius: 8px; white-space: nowrap; background: var(--raised); color: var(--dim); }
   .pill.ok { color: var(--good); }
   .pill.bad { color: var(--danger); }
@@ -47,7 +47,7 @@
   .app:last-child { border-bottom: 0; }
   .app img { width: 32px; height: 32px; }
   .app .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .app .sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .app .sub { color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
   .app select { padding: 6px 8px; min-width: 0; }
   .app.changed select { border-color: var(--accent); }
   .seg { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -61,22 +61,22 @@
   .summary li:last-child { border-bottom: 0; }
   .summary span { color: var(--dim); }
   .summary b { text-align: right; overflow-wrap: anywhere; min-width: 0; }
-  footer { display: flex; align-items: center; gap: 8px; padding: 16px 24px; border-top: 1px solid var(--line); background: var(--panel); flex: none; }
+  footer { display: flex; align-items: center; gap: 8px; padding: 16px 32px; background: rgba(0, 0, 0, .22); flex: none; }
   footer .spacer { flex: 1; }
   .btn { font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--edge);
     background: var(--raised); color: var(--ink); cursor: pointer; }
   .btn:hover { border-color: var(--muted); }
   .btn:active { background: var(--panel); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  .btn.primary:hover { background: var(--accent-hi); border-color: var(--accent-hi); }
-  .btn.primary:active { background: var(--accent-pressed); border-color: var(--accent-pressed); }
+  .btn.primary { background: linear-gradient(180deg, #f6cb8a, #e2994f); border-color: transparent; color: #2a1709; }
+  .btn.primary:hover { filter: brightness(1.07); }
+  .btn.primary:active { filter: brightness(.92); }
   .btn:disabled { opacity: .5; cursor: default; }
-  .btn.small { font-size: 12px; padding: 4px 12px; }
+  .btn.small { font-size: 13.5px; padding: 4px 12px; }
   .brain-status { margin-top: 12px; min-height: 28px; }
   .disclosure { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px;
-    margin: 8px 0 0; color: var(--dim); font-size: 12px; line-height: 1.6; user-select: text; -webkit-user-select: text; }
+    margin: 8px 0 0; color: var(--dim); font-size: 13.5px; line-height: 1.6; user-select: text; -webkit-user-select: text; }
   [hidden] { display: none !important; }
-  kbd { font: 12px ui-monospace, Menlo, monospace; background: var(--raised); border: 1px solid var(--edge); border-radius: 4px; padding: 1px 4px; }
+  kbd { font: 13.5px ui-monospace, Menlo, monospace; background: var(--raised); border: 1px solid var(--edge); border-radius: 4px; padding: 1px 4px; }
   .steps { margin: 16px 0 12px; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; }
   .steps li.dim { color: var(--dim); }
   .steps .row { display: flex; gap: 8px; margin-top: 8px; }
@@ -98,26 +98,26 @@
   .dials { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
   .dial { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 12px; padding: 8px 0; }
   .dial .nm { font-weight: 600; }
-  .dial .pct { font: 600 14px ui-monospace, Menlo, monospace; color: var(--accent); min-width: 4ch; text-align: right; }
+  .dial .pct { font: 600 16px ui-monospace, Menlo, monospace; color: var(--accent); min-width: 4ch; text-align: right; }
   .dial input[type=range] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
-  .dial .ends { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+  .dial .ends { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: 13.5px; }
   /* The AIs on the usage card: a row per AI, then the card's order and what each shows. */
   .check .ai-on { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
   .ai-fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   .ai-fields input, .ai-fields select { flex: 1 1 140px; min-width: 0; }
   .ai-fields .btn { flex: none; }
   .ai-saved { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-  .ai-saved span { flex: 1; color: var(--dim); font-size: 12px; }
+  .ai-saved span { flex: 1; color: var(--dim); font-size: 13.5px; }
   .ai-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
   .ai-item { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-bottom: 1px solid var(--line); }
   .ai-item:last-child { border-bottom: 0; }
   .ai-item .moves { display: flex; flex-direction: column; gap: 4px; width: 28px; flex: none; }
-  .ai-item .moves .btn { padding: 0; height: 22px; font-size: 11px; }
+  .ai-item .moves .btn { padding: 0; height: 22px; font-size: 12.5px; }
   .ai-item .body { flex: 1; min-width: 0; }
   .ai-item .top { display: flex; align-items: center; gap: 8px; }
   .ai-item .top b { flex: 1; }
-  .ai-item .top select { width: auto; min-height: 28px; padding: 2px 8px; font-size: 12px; }
-  .ai-limits { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: 12px; }
+  .ai-item .top select { width: auto; min-height: 28px; padding: 2px 8px; font-size: 13.5px; }
+  .ai-limits { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: 13.5px; }
   .ai-limits label { display: flex; align-items: center; gap: 6px; }
   .ai-limits input { margin: 0; accent-color: var(--accent); }
   .pair { display: flex; gap: 16px; align-items: center; margin-top: 8px; }
@@ -135,6 +135,7 @@
 </style>
 </head>
 <body>
+<!--__FRAME__-->
 <main>
   <header>
     <canvas id="buddy" width="132" height="96"></canvas>

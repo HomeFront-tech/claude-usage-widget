@@ -35,12 +35,12 @@ end
 local POS_KEY = "claudeUsageWidget.topLeft"
 local HIDDEN_KEY = "claudeUsageWidget.hidden" -- taken off the desktop from the menu bar
 local SCALE_KEY = "claudeUsageWidget.scale" -- how big you dragged the card; 1 = as drawn
-local SCALE = { min = 0.7, max = 2 }
+local SCALE = { min = 0.7, max = 2.5, start = 1.2 }
 local GRIP = 18 -- the bottom-right corner (card points) that resizes instead of moving
 M.SCALE = SCALE
 local scale = (function()
   local s = tonumber(hs.settings.get(SCALE_KEY))
-  return s and math.max(SCALE.min, math.min(SCALE.max, s)) or 1
+  return s and math.max(SCALE.min, math.min(SCALE.max, s)) or SCALE.start
 end)()
 
 -- The AIs on the card, their order, what each hides, how often each checks and the yellow
@@ -891,10 +891,11 @@ end
 function M.elements(now)
   now = now or os.time()
   local bg = {
-    type = "rectangle", action = "strokeAndFill", fillColor = C.bg, strokeColor = { hex = "#6b4a3a" }, strokeWidth = 1,
-    fillGradient = "linear", fillGradientAngle = 90,
-    fillGradientColors = { { hex = "#43291f" }, { hex = "#231d1a" }, { hex = "#1a1816" } }, -- top, middle, bottom
-    roundedRectRadii = { xRadius = UI.radius.panel, yRadius = UI.radius.panel }, frame = { x = 0.5, y = 0.5, w = W - 1, h = 0 },
+    type = "rectangle", action = "fill", fillColor = C.bg, fillGradient = "linear", fillGradientAngle = 90,
+    -- top, middle, bottom; over real glass enough dark is painted to keep the words readable
+    fillGradientColors = M.glass and { { hex = "#5a2f1c", alpha = 0.56 }, { hex = "#241a16", alpha = 0.54 }, { hex = "#14110f", alpha = 0.58 } }
+      or { { hex = "#4a2c20" }, { hex = "#261e1a" }, { hex = "#1a1816" } },
+    roundedRectRadii = { xRadius = M.RADIUS, yRadius = M.RADIUS }, frame = { x = 0, y = 0, w = W, h = 0 },
   }
   local els = { bg }
   local y
@@ -916,21 +917,40 @@ function M.elements(now)
   end
 
   local h = y + 8
-  bg.frame.h = h - 1
-  -- three short diagonal lines in the corner: the grip that resizes the card
-  local grip = { red = C.dim.red, green = C.dim.green, blue = C.dim.blue, alpha = 0.6 }
+  bg.frame.h = h
+  -- three short diagonal lines inside the round corner: the grip that resizes the card
+  local grip = { red = C.dim.red, green = C.dim.green, blue = C.dim.blue, alpha = 0.45 }
   for i = 1, 3 do
-    local d = 4 * i
+    local d = 3 * i
     els[#els + 1] = { type = "segments", action = "stroke", strokeColor = grip, strokeWidth = 1,
-      coordinates = { { x = W - 4 - d, y = h - 4 }, { x = W - 4, y = h - 4 - d } } }
+      coordinates = { { x = W - 8 - d, y = h - 8 }, { x = W - 8, y = h - 8 - d } } }
   end
   return els, h
+end
+
+M.RADIUS = 22 -- the card's corners, as round as macOS's own widgets
+-- Every edge and line of text starts on a whole screen pixel at this size. In between, macOS
+-- smears it over two, which is what looks soft on a screen that isn't Retina.
+function M.snap(els, s)
+  local function px(v) return math.floor(v * s + 0.5) / s end
+  for i, e in ipairs(els) do
+    local f = e.frame
+    if f and i > 1 then
+      local x, y = px(f.x), px(f.y)
+      if e.type == "rectangle" then
+        e.frame = { x = x, y = y, w = math.max(px(f.x + f.w) - x, 1 / s), h = math.max(px(f.y + f.h) - y, 1 / s) }
+      else
+        e.frame = { x = x, y = y, w = f.w, h = f.h }
+      end
+    end
+  end
+  return els
 end
 
 -- The card is drawn at its own size and the canvas scales the picture: every element,
 -- text included, grows or shrinks together. Mouse spots arrive unscaled, so divide by scale.
 local function applyScale()
-  M.canvas:size({ w = W * scale, h = (M.cardH or 100) * scale })
+  M.canvas:size({ w = math.floor(W * scale + 0.5), h = math.floor((M.cardH or 100) * scale + 0.5) })
   M.canvas:transformation(hs.canvas.matrix.identity():scale(scale))
   M.fit()
 end
@@ -944,7 +964,7 @@ local function render()
   local els, h = M.elements()
   M.cardH = h
   applyScale()
-  M.canvas:replaceElements(els)
+  M.canvas:replaceElements(M.snap(els, scale))
 end
 
 -- The scale that puts the card's bottom-right corner at (cx, cy), measured from its
@@ -1198,6 +1218,8 @@ local function startResize()
       M.dragTimer = nil
       hs.settings.set(SCALE_KEY, scale)
       M.fit(true)
+      render()
+      if M.glass then M.glassHelper.behind(M.canvas, M.RADIUS * scale) end
       return
     end
     local s = M.scaleFor(m.x + gx - p0.x, m.y + gy - p0.y, W, h0)
@@ -1281,6 +1303,12 @@ function M.start()
   place()
   render()
   if M.visible() then M.canvas:show() end
+  local Glass = dofile(DIR .. "/glass.lua")
+  M.glassHelper = Glass
+  Glass.load({ dir = DIR, inApp = App.inApp and App.inApp() }, function()
+    M.glass = Glass.behind(M.canvas, M.RADIUS * scale)
+    if M.glass then render() end
+  end)
 
   if S.claudeOn then
     if not (data and data.fetched_at and os.time() - data.fetched_at < 60) then refresh() end -- reloads reuse fresh numbers

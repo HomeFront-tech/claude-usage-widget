@@ -33,9 +33,9 @@
   --sonnet-0: #c98500; --sonnet-1: #976400; --sonnet-2: #6e4a00;
   --haiku-0: #199e70; --haiku-1: #137654; --haiku-2: #0e573e;
   --mythos-0: #9085e9; --mythos-1: #6c62b6; --mythos-2: #504888;
-  /* Warm depth behind a page and on its cards. */
-  --page: radial-gradient(1100px 420px at 12% -8%, #4a2a1c 0%, transparent 62%),
-          radial-gradient(900px 480px at 104% 6%, #1f3430 0%, transparent 58%), linear-gradient(#211c19, #181615);
+  /* The room behind every Buddy window: it runs to the edges, window buttons and all. */
+  --page: radial-gradient(1100px 620px at 6% -10%, #6b3820 0%, transparent 64%), radial-gradient(1000px 660px at 104% -4%, #23504a 0%, transparent 60%),
+          radial-gradient(1100px 620px at 70% 116%, #4d3517 0%, transparent 62%), linear-gradient(#231c19, #191514);
   --glass: linear-gradient(180deg, rgba(255, 236, 220, .085), rgba(255, 236, 220, .035));
   --glass-line: rgba(255, 226, 204, .13);
   --gold: linear-gradient(180deg, #f3c178, #d98f45);

@@ -147,14 +147,31 @@ window.BuddyDraw = (() => {
     };
   }
 
+  // Every square lands on whole screen pixels, whatever the scale: half-covered edges are what
+  // makes pixel art look blurry on a screen that isn't Retina.
+  function crisp(ctx) {
+    const fill = ctx.fillRect.bind(ctx);
+    ctx.fillRect = (x, y, w, h) => {
+      const m = ctx.getTransform();
+      if (m.b || m.c) return fill(x, y, w, h);
+      const l = Math.round(m.a * x + m.e), t = Math.round(m.d * y + m.f);
+      const r = Math.round(m.a * (x + w) + m.e), b = Math.round(m.d * (y + h) + m.f);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      fill(l, t, r - l, b - t);
+      ctx.restore();
+    };
+    return ctx;
+  }
+
   // A canvas the size of Buddy's box times scale, sharp on Retina.
   function canvas(el, scale) {
     const dpr = window.devicePixelRatio || 1;
     el.width = W * scale * dpr; el.height = H * scale * dpr;
     el.style.width = W * scale + "px"; el.style.height = H * scale + "px";
-    const ctx = el.getContext("2d"); ctx.scale(scale * dpr, scale * dpr);
+    const ctx = crisp(el.getContext("2d")); ctx.scale(scale * dpr, scale * dpr);
     return ctx;
   }
 
-  return { W, H, S, BODY_TOP, prepare, makeBuddy, canvas };
+  return { W, H, S, BODY_TOP, prepare, makeBuddy, canvas, crisp };
 })();

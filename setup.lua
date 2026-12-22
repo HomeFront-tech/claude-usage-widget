@@ -645,6 +645,7 @@ end
 -- voiceSetup(engineID, done(message)) when task sessions are available
 function W.open(opts)
   if W.wv then
+    W.frame.restore(W)
     W.wv:show():bringToFront(true)
     hs.focus()
     return
@@ -664,13 +665,16 @@ function W.open(opts)
   local fh = assert(io.open(opts.dir .. "/setup.html"))
   local html = fh:read("a")
   fh:close()
-  html = dofile(opts.dir .. "/theme.lua").inline(html, opts.dir)
+  local Frame = dofile(opts.dir .. "/frame.lua")
+  W.frame = Frame
+  html = Frame.inline(dofile(opts.dir .. "/theme.lua").inline(html, opts.dir), "buddy")
   html = html:gsub("/%*__INIT__%*/null", function()
     return (hs.json.encode(init):gsub("<", "\\u003c"))
   end)
 
   local uc = hs.webview.usercontent.new("buddy")
   uc:setCallback(function(msg)
+    if Frame.handle(W, msg.body, { close = close }) then return end
     local b = msg.body or {}
     if b.type == "check" then
       runChecks(opts.dir)
@@ -828,16 +832,11 @@ function W.open(opts)
   end)
 
   local scr = hs.screen.mainScreen():frame()
-  local w, h = 640, 720 + 32
-  -- The page runs under the title bar (setup.html pads its top 32px): on macOS 26 and later
-  -- a webview window's own title bar is see-through and shows the desktop behind it. The page
-  -- is always dark (theme.css), so the window is too, which keeps the title readable in light mode.
-  W.wv = hs.webview.new({ x = scr.x + (scr.w - w) / 2, y = scr.y + math.max(40, (scr.h - h) / 3), w = w, h = h },
-      { developerExtrasEnabled = false }, uc)
-    :windowStyle({ "titled", "closable", "fullSizeContentView" })
+  local w, h = math.min(780, scr.w - 40), math.min(860, scr.h - 60)
+  W.wv = Frame.style(hs.webview.new({ x = scr.x + (scr.w - w) / 2, y = scr.y + math.max(40, (scr.h - h) / 3), w = w, h = h },
+      { developerExtrasEnabled = false }, uc))
     :darkMode(true)
     :windowTitle("Claude Buddy Setup")
-    :allowTextEntry(true)
     :deleteOnClose(true)
     :windowCallback(function(action)
       if action == "closing" then

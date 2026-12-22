@@ -62,7 +62,7 @@ return function(t, dir)
       dofile = function(path)
         if path:match("/voice.lua$") then return { configure = function() end, settings = function() return {} end } end
         if path:match("/speech.lua$") then return { engines = function() return {} end } end
-        if path:match("/theme.lua$") then return { inline = function(html) return html end } end
+        if path:match("/theme.lua$") or path:match("/frame.lua$") then return { inline = function(html) return html end, style = function(wv) return wv end, restore = function() end, handle = function() return false end } end
         return {}
       end,
     }, { __index = _G })

@@ -1,6 +1,141 @@
 {
   "releases": [
     {
+      "version": "next",
+      "title": "The Glow-Up",
+      "summary": "A brand-new usage window, a glass card, a Wardrobe full of better skins, and Christmas.",
+      "hero": {
+        "skin": "santa",
+        "wave": true,
+        "lines": [
+          "I got a glow-up!",
+          "Come see the new usage window.",
+          "Ho ho ho. New outfits."
+        ]
+      },
+      "slides": [
+        {
+          "title": "A brand-new usage window",
+          "text": "Rebuilt from scratch with four pages: Overview, Tokens, Limits and History. Plain bars, plain words, one colour per model. Click the card to open it.",
+          "scene": {
+            "kind": "image",
+            "file": "usage-window.jpg"
+          }
+        },
+        {
+          "title": "See where a limit is heading",
+          "text": "Limits shows this session or week so far, how fast you're going, and about where you'll be when it resets.",
+          "scene": {
+            "kind": "image",
+            "file": "usage-limits.jpg"
+          }
+        },
+        {
+          "title": "It opens right away",
+          "text": "The window gets ready in the background, so a click shows it at once. No more spinning wheel.",
+          "scene": {
+            "kind": "buddy",
+            "skin": "classic",
+            "lines": [
+              "Blink and you'll miss it!"
+            ]
+          }
+        },
+        {
+          "title": "The card is glass now",
+          "text": "On macOS 26 and later the desktop card is real macOS glass with no outline. Text and bars are sharper on every screen. Drag its corner to make it bigger.",
+          "scene": {
+            "kind": "buddy",
+            "skin": "classic",
+            "lines": [
+              "Ooh, shiny. I can see myself!"
+            ]
+          }
+        },
+        {
+          "title": "Step into the Wardrobe",
+          "text": "Every skin with a live preview, search and favourites. Right-click Buddy > Skins > Wardrobe.",
+          "scene": {
+            "kind": "image",
+            "file": "wardrobe.jpg"
+          }
+        },
+        {
+          "title": "Christmas is here",
+          "text": "Ten new holiday skins, and 21 older ones redrawn with more detail.",
+          "scene": {
+            "kind": "skins",
+            "skins": [
+              "santa",
+              "elf",
+              "reindeer",
+              "snowman",
+              "gingerbread",
+              "nutcracker",
+              "xmastree",
+              "present"
+            ]
+          },
+          "action": {
+            "label": "Wear Santa",
+            "skin": "santa"
+          }
+        },
+        {
+          "title": "Snow on Buddy's corner",
+          "text": "From December 1 to 26 Buddy's spot gets snow, lights and little Christmas skits. Set christmas = false in config.lua to skip it.",
+          "scene": {
+            "kind": "buddy",
+            "skin": "snowman",
+            "lines": [
+              "Do you want to build a me?"
+            ]
+          }
+        },
+        {
+          "title": "Counts you can trust",
+          "text": "Totals now count every reply once, with prices for the newest models. When part of a day is missing, it says so.",
+          "scene": {
+            "kind": "card",
+            "rows": [
+              {
+                "label": "Opus 5.6",
+                "value": "Priced",
+                "sub": "Sonnet 5.6 too"
+              },
+              {
+                "label": "Each reply",
+                "value": "Counted once",
+                "sub": "Older Claude Code logs repeated some"
+              }
+            ]
+          }
+        }
+      ],
+      "notes": {
+        "new": [
+          "A redesigned usage window: Overview, Tokens, Limits and History.",
+          "The desktop card is real macOS glass on macOS 26 and later.",
+          "The Wardrobe: every skin with a live preview, search and favourites.",
+          "Ten Christmas skins, a snowy corner and Christmas skits (December 1 to 26).",
+          "keep_running = true opens Buddy again if something stops the app (off unless you set it)."
+        ],
+        "better": [
+          "The usage window opens at once instead of loading on the click.",
+          "The usage window, Wardrobe, setup and What's New share one look, with no title bar, bigger text and sharper pixel art.",
+          "21 skins redrawn.",
+          "Prices for Opus 5.6 and Sonnet 5.6.",
+          "Works with Claude Code 2.1.354."
+        ],
+        "fixed": [
+          "Replies that older Claude Code logs wrote more than once are counted once.",
+          "A usage check that hangs is given up on after a minute.",
+          "A finished job no longer takes the keyboard from what you're typing in.",
+          "Reset times read properly: \"Resets Fri 3:00 AM\"."
+        ]
+      }
+    },
+    {
       "version": "1.20.0",
       "title": "On a Call",
       "summary": "The card shows when a Claude Code voice call is live, Buddy can start one for you, and one shortcut tiles all your Claude sessions.",

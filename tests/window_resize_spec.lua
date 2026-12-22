@@ -76,4 +76,17 @@ return function(t, dir)
   t.eq(W.scaleFor(10, 10, 264, 400), W.SCALE.min, "never below the minimum")
   t.eq(W.scaleFor(9000, 9000, 264, 400), W.SCALE.max, "never above the maximum")
   t.eq(W.scaleFor(528, 400, 264, 400), 1.5, "a sideways-only pull still counts")
+
+  -- the card's drawing lands on whole screen pixels at any size
+  local W = dofile(dir .. "/usage_widget.lua")
+  for _, scale in ipairs({ 0.89, 1, 1.25, 1.37 }) do
+    local els = W.snap({ { type = "rectangle", frame = { x = 0, y = 0, w = 264, h = 99 } },
+      { type = "rectangle", frame = { x = 16.4, y = 20.3, w = 101.7, h = 8 } }, { type = "rectangle", frame = { x = 5, y = 5, w = 0.1, h = 3 } },
+      { type = "text", frame = { x = 16.2, y = 40.7, w = 90.5, h = 16 } } }, scale)
+    local function whole(v) return math.abs(v * scale - math.floor(v * scale + 0.5)) < 1e-6 end
+    local r, thin, words = els[2].frame, els[3].frame, els[4].frame
+    t.ok(whole(r.x) and whole(r.y) and whole(r.w) and whole(r.h), "card: a bar has sharp edges at " .. scale)
+    t.ok(thin.w * scale > 0.99, "card: a sliver is still one pixel at " .. scale)
+    t.ok(whole(words.x) and whole(words.y) and words.w == 90.5, "card: text starts on a pixel at " .. scale)
+  end
 end

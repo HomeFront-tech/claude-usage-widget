@@ -36,7 +36,7 @@ return function(t, dir)
   local cfg = { apps = { ["a.one"] = "music" }, never_look = { "c.three" }, name = "<!-- <script>" }
   local realDir = dir
   t.writeJson(tmp .. "/unused.json", {})
-  os.execute("/bin/cp '" .. realDir .. "/setup.html' '" .. realDir .. "/theme.lua' '" .. realDir .. "/theme.css' '" .. tmp .. "/'")
+  os.execute("/bin/cp '" .. realDir .. "/setup.html' '" .. realDir .. "/theme.lua' '" .. realDir .. "/theme.css' '" .. realDir .. "/frame.lua' '" .. tmp .. "/'")
   local ok, err = pcall(W.open, { dir = tmp, config = cfg, builtinMood = function() return "generic" end })
   t.ok(ok, "the wizard opens without scanning on the main thread" .. (ok and "" or (": " .. tostring(err))))
   if not ok then return end

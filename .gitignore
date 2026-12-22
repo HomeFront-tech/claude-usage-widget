@@ -11,3 +11,7 @@ app/dockmenu.dylib
 app/dockmenu.tmp
 app/dockmenu.hash
 app/dockmenu.log
+app/glass.dylib
+app/glass.tmp
+app/glass.hash
+app/glass.log

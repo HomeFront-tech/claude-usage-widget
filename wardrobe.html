@@ -10,38 +10,34 @@
 <style>
   :root { --brass: #e8b866; --brass-deep: #9a6a2c; --wood: #2a1c15; --wood-hi: #4a3021; --cream: #fff4e0; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
-  body { padding-top: 32px; color: var(--ink); font: 13px/1.4 var(--font); -webkit-user-select: none; user-select: none;
-    background:
-      radial-gradient(900px 500px at 15% -10%, rgba(217,119,87,.30), transparent 65%),
-      radial-gradient(800px 600px at 105% 110%, rgba(52,132,128,.26), transparent 65%),
-      repeating-linear-gradient(90deg, rgba(255,220,170,.028) 0 2px, transparent 2px 46px, rgba(0,0,0,.22) 46px 48px),
-      linear-gradient(180deg, #2b1d17, #1b1412 75%); }
-  #app { height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 16px; }
+  body { color: var(--ink); font: 14.5px/1.4 var(--font); -webkit-user-select: none; user-select: none;
+    background: var(--page); }
+  #app { height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 0 18px 18px; }
   button, select, input { font: inherit; color: var(--ink); }
   button { cursor: pointer; }
 
-  header { display: flex; align-items: center; gap: 12px; }
-  h1 { margin: 0; flex: 1; font: 600 30px/1.1 var(--font-display); letter-spacing: -.01em; color: var(--cream);
-    text-shadow: 0 2px 0 rgba(0,0,0,.45), 0 0 24px rgba(232,184,102,.35); white-space: nowrap; }
-  h1 small { font: 500 12px var(--font); color: var(--brass); margin-left: 10px; letter-spacing: .04em; text-shadow: none; }
-  #search { width: 230px; min-width: 0; height: 34px; border-radius: 17px; border: 1px solid #6b4a33; padding: 0 14px;
+  header { display: flex; align-items: center; gap: 12px; height: 58px; padding-left: 78px; } /* beside the window's buttons */
+  h1 { margin: 0; flex: 1; font: 600 32px/1.1 var(--font-display); letter-spacing: -.01em; color: var(--cream);
+    white-space: nowrap; }
+  h1 small { font: 500 13.5px var(--font); color: var(--brass); margin-left: 10px; letter-spacing: .04em; text-shadow: none; }
+  #search { width: 280px; min-width: 0; height: 38px; border-radius: 19px; border: 1px solid #6b4a33; padding: 0 14px;
     background: rgba(0,0,0,.34); box-shadow: inset 0 2px 5px rgba(0,0,0,.45); -webkit-user-select: text; user-select: text; }
   .gold { border: 1px solid #f5d69a; border-radius: 10px; font-weight: 700; color: #2b1a08 !important;
     background: linear-gradient(180deg, #ffdd9a, var(--brass) 45%, #c98f3e);
     box-shadow: 0 1px 0 rgba(255,255,255,.55) inset, 0 3px 0 var(--brass-deep), 0 6px 14px rgba(0,0,0,.4); }
   .gold:hover:not(:disabled) { filter: brightness(1.08); }
   .gold:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--brass-deep); }
-  #surprise { height: 34px; padding: 0 14px; white-space: nowrap; }
+  #surprise { height: 38px; padding: 0 18px; white-space: nowrap; }
 
-  #tabs { display: flex; flex-wrap: wrap; gap: 5px; }
-  #tabs button { --h: 30; border-radius: 16px; padding: 4px 8px; border: 1px solid hsl(var(--h) 45% 42% / .55);
-    background: hsl(var(--h) 45% 22% / .55); font-weight: 600; font-size: 11.5px; }
+  #tabs { display: flex; flex-wrap: wrap; gap: 7px; }
+  #tabs button { --h: 30; border-radius: 18px; padding: 6px 13px; border: 1px solid hsl(var(--h) 45% 42% / .55);
+    background: hsl(var(--h) 45% 22% / .55); font-weight: 600; font-size: 13px; }
   #tabs button:hover { background: hsl(var(--h) 50% 30% / .8); }
   #tabs button[aria-selected="true"] { background: linear-gradient(180deg, hsl(var(--h) 68% 60%), hsl(var(--h) 62% 45%));
     border-color: hsl(var(--h) 80% 76%); color: #140d08; box-shadow: 0 3px 10px hsl(var(--h) 70% 40% / .45); }
   #tabs b { margin-left: 4px; font-weight: 700; opacity: .7; }
 
-  #body { flex: 1; min-height: 0; display: grid; grid-template-columns: 372px minmax(0, 1fr); gap: 14px; }
+  #body { flex: 1; min-height: 0; display: grid; grid-template-columns: 480px minmax(0, 1fr); gap: 14px; }
 
   #preview { --h: 24; min-height: 0; overflow: auto; display: flex; flex-direction: column; border-radius: 18px;
     background: linear-gradient(180deg, var(--wood-hi), var(--wood)); border: 1px solid #6e4a30;
@@ -62,25 +58,24 @@
   #bubble::after { content: ""; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent;
     border-bottom: 0; border-top-color: #fffdf8; }
   #bubble:empty { display: none; }
-  #big { display: block; width: 100%; max-width: 350px; max-height: 80%; object-fit: contain; object-position: bottom;
-    margin-bottom: 4px; position: relative; cursor: pointer; }
+  #big { display: block; flex: none; margin-bottom: 4px; position: relative; cursor: pointer; }
   #info { padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 9px; }
-  #name { margin: 0; font: 600 23px/1.15 var(--font-display); color: var(--cream); overflow-wrap: anywhere; }
+  #name { margin: 0; font: 600 29px/1.15 var(--font-display); color: var(--cream); overflow-wrap: anywhere; }
   .row { display: flex; align-items: center; gap: 8px; }
-  #chip { --h: 24; border-radius: 10px; padding: 2px 9px; font-size: 11px; font-weight: 700; color: hsl(var(--h) 90% 88%);
+  #chip { --h: 24; border-radius: 10px; padding: 2px 9px; font-size: 12.5px; font-weight: 700; color: hsl(var(--h) 90% 88%);
     background: hsl(var(--h) 55% 30%); border: 1px solid hsl(var(--h) 60% 52%); }
-  #wornNote { font-size: 12px; font-weight: 700; color: #a9e0b4; }
-  #wear { flex: 1; height: 42px; font-size: 15px; }
+  #wornNote { font-size: 13.5px; font-weight: 700; color: #a9e0b4; }
+  #wear { flex: 1; height: 48px; font-size: 18px; }
   #wear:disabled { cursor: default; color: #cdeed3 !important; background: #2f5a3c; border-color: #5f9a6f; box-shadow: none; }
-  #fav { width: 46px; height: 42px; flex: none; border-radius: 10px; border: 1px solid #7a5438; background: rgba(0,0,0,.3);
+  #fav { width: 52px; height: 48px; flex: none; border-radius: 10px; border: 1px solid #7a5438; background: rgba(0,0,0,.3);
     font-size: 21px; color: #c9ab8a; }
   #fav[aria-pressed="true"] { color: #ffd36b; border-color: var(--brass); background: rgba(232,184,102,.2); }
   .auto { justify-content: space-between; padding-top: 9px; border-top: 1px solid rgba(255,220,170,.14); color: var(--cream); }
-  #shuffle { height: 30px; border-radius: 8px; background: #1e140f; border: 1px solid #6b4a33; padding: 0 8px; }
+  #shuffle { height: 36px; border-radius: 8px; background: #1e140f; border: 1px solid #6b4a33; padding: 0 8px; }
 
   #gridWrap { min-height: 0; overflow-y: auto; border-radius: 18px; padding: 12px; background: rgba(8,5,4,.42);
     border: 1px solid rgba(255,220,170,.12); box-shadow: inset 0 6px 18px rgba(0,0,0,.45); }
-  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(134px, 1fr)); gap: 10px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, 188px); gap: 12px; /* whole pixels, so the art stays sharp */ }
   .card { --h: 30; position: relative; border-radius: 14px; overflow: hidden; cursor: pointer; text-align: center;
     border: 1px solid hsl(var(--h) 42% 40% / .7);
     background: radial-gradient(90% 70% at 50% 72%, hsl(var(--h) 68% 46% / .72), transparent 72%),
@@ -89,28 +84,27 @@
     transition: transform .14s ease, box-shadow .14s ease; }
   .card:hover { transform: translateY(-3px); box-shadow: 0 10px 20px rgba(0,0,0,.5), 0 0 0 1px hsl(var(--h) 75% 62%); }
   .card[aria-selected="true"] { border-color: #ffe0a3; box-shadow: 0 0 0 2px var(--brass), 0 8px 24px rgba(232,184,102,.45); }
-  .card canvas { display: block; margin: 4px auto 0; }
-  .card .label { display: block; padding: 5px 6px 7px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden;
+  .card canvas { display: block; margin: 8px auto 0; }
+  .card .label { display: block; padding: 8px 8px 10px; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden;
     text-overflow: ellipsis; background: rgba(0,0,0,.42); border-top: 1px solid rgba(255,255,255,.08); }
   .card .star { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
-    background: rgba(0,0,0,.4); color: #f2dfc4; font-size: 15px; opacity: 0; }
+    background: rgba(0,0,0,.4); color: #f2dfc4; font-size: 17px; opacity: 0; }
   .card:hover .star, .card:focus-within .star, .card .star[aria-pressed="true"] { opacity: 1; }
   .card .star[aria-pressed="true"] { color: #ffd36b; }
-  .card .worn { position: absolute; top: 6px; left: 6px; display: none; border-radius: 8px; padding: 1px 7px; font-size: 10px;
+  .card .worn { position: absolute; top: 6px; left: 6px; display: none; border-radius: 8px; padding: 1px 7px; font-size: 12px;
     font-weight: 800; letter-spacing: .06em; text-transform: uppercase; background: #9fe0ad; color: #0d2a15; }
   .card.on .worn { display: block; }
   #empty { display: none; padding: 40px 16px; text-align: center; color: var(--cream); }
 
-  @media (max-width: 760px) {
+  @media (max-width: 960px) {
     #app { gap: 8px; padding: 2px 12px 12px; }
     h1 small { display: none; }
     h1 { font-size: 24px; }
     #search { width: 170px; }
-    #body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 10px; }
+    #body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 270px minmax(0, 1fr); gap: 10px; }
     #preview { flex-direction: row; overflow: hidden; height: 250px; }
     #stage { flex: 0 0 46%; margin: 8px 0 8px 8px; }
-    #bubble { top: 24px; font-size: 12px; }
-    #big { max-height: 66%; }
+    #bubble { top: 24px; font-size: 13.5px; }
     #info { flex: 1; min-width: 0; justify-content: center; }
   }
   @media (max-width: 480px) {
@@ -120,6 +114,7 @@
 </style>
 </head>
 <body>
+<!--__FRAME__-->
 <main id="app">
   <header>
     <h1>Wardrobe<small id="total"></small></h1>
@@ -223,10 +218,15 @@
     const y = Math.min(CROP.y, B.BODY_TOP - P.top * B.S - P.float - 4), h = CROP.y + CROP.h - y;
     const fit = scale * CROP.h / h, w = CROP.w * scale;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(CROP.h * scale * dpr);
-    const ctx = canvas.getContext("2d");
+    // shown at exactly the size it is drawn
+    canvas.style.width = canvas.width / dpr + "px"; canvas.style.height = canvas.height / dpr + "px";
+    const ctx = B.crisp(canvas.getContext("2d"));
     ctx.setTransform(fit * dpr, 0, 0, fit * dpr, ((w - CROP.w * fit) / 2 - CROP.x * fit) * dpr, -y * fit * dpr);
     return ctx;
   }
+  const CARD = 1;
+  // The biggest whole number of pixels per square that fits the stage, under the speech bubble.
+  const bigScale = () => Math.max(1, Math.floor(Math.min($("stage").clientWidth / (CROP.w / B.S), ($("stage").clientHeight - 70) / (CROP.h / B.S))) / B.S);
   const still = buddy => { buddy.st.t0 = performance.now() / 1000; buddy.st.nextBlink = Infinity; };
 
   function paintCard(id) {
@@ -234,7 +234,7 @@
     if (!c.buddy) {
       const P = prepare(id);
       c.canvas = c.node.querySelector("canvas");
-      c.ctx = setup(c.canvas, 0.74, P);
+      c.ctx = setup(c.canvas, CARD, P);
       c.buddy = B.makeBuddy(P);
     }
     still(c.buddy);
@@ -265,7 +265,7 @@
     lines = [...list(own.click), ...list(own.idle)].filter(l => typeof l === "string");
     if (!lines.length) lines = ["Hi!"];
     line = 0;
-    bigCtx = setup($("big"), 2.4, P);
+    bigCtx = setup($("big"), bigScale(), P);
     big = B.makeBuddy(P, reduced.matches ? {} : { script });
     if (reduced.matches) still(big);
     say();
@@ -292,6 +292,13 @@
     const focusable = cards[sel] && !cards[sel].node.hidden ? cards[sel] : cards[visible()[0]];
     if (focusable) focusable.node.tabIndex = 0;
   }
+
+  // A new window size gets the preview redrawn to fit, not stretched.
+  window.addEventListener("resize", () => {
+    if (!big) return;
+    bigCtx = setup($("big"), bigScale(), prepare(sel));
+    big.draw(bigCtx);
+  });
 
   // ---- Animation: only the big preview and the hovered card, and only while showing.
   function tick() {
@@ -380,8 +387,7 @@
     card.setAttribute("aria-label", s.name + ", " + label(s.group));
     card.style.setProperty("--h", hue(s.group));
     const canvas = el("canvas");
-    canvas.width = 111; canvas.height = 102;
-    canvas.style.width = CROP.w * 0.74 + "px"; canvas.style.height = CROP.h * 0.74 + "px";
+    canvas.width = CROP.w * CARD; canvas.height = CROP.h * CARD; // paintCard sets the real size
     const star = el("button", "star", favs.has(s.id) ? "★" : "☆");
     star.type = "button"; star.tabIndex = -1;
     star.setAttribute("aria-label", "Favourite " + s.name);

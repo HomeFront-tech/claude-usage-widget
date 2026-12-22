@@ -1,16 +1,16 @@
 -- Usage chart window (Hammerspoon module, opened by clicking the usage card)
 --
--- Two views of your Claude use over time, in 1D / 5D / 1M / ALL ranges:
---   Tokens: Claude Code's token use from its own logs (bin/claude-tokens), as stacked
---     bars by token type or by model, with replies, sessions and API-price value.
---   Plan limits: the card's history file (one sample per usage check) as candlesticks
---     with a burn pane, moving average, reset markers and an "at this pace" projection.
+-- Four pages: Overview (limits, today, the last two weeks), Tokens (Claude Code's own logs, by
+-- model, from bin/claude-tokens), Limits (the card's history file: this window so far, where it is
+-- heading, how full earlier ones got) and History (every month and day there is a record of).
 -- The page is loaded once, out of sight, and kept (K.prepare): a click only has to show it.
 -- Everything stays on this Mac. The page itself is chart.html.
 -- ClaudeUsage.chart(true) opens it with demo data.
 
 local K = {}
-local WIDTH, HEIGHT = 1060, 820
+local WIDTH, HEIGHT = 1280, 1000
+local MIN = { w = 700, h = 480 }
+local Frame -- frame.lua, loaded with the first window
 
 local function readAll(path)
   local f = path and io.open(path)
@@ -58,12 +58,13 @@ local function place()
     end
   end
   local scr = hs.screen.mainScreen():frame()
-  local w, h = math.min(WIDTH, scr.w - 80), math.min(HEIGHT, scr.h - 80) + 32
+  local w, h = math.min(WIDTH, scr.w - 80), math.min(HEIGHT, scr.h - 80)
   K.wv:frame({ x = scr.x + (scr.w - w) / 2, y = scr.y + (scr.h - h) / 3, w = w, h = h })
   K.placed = true
 end
 
 local function reveal()
+  Frame.restore(K)
   place()
   K.visible = true
   K.wv:show():bringToFront(true)
@@ -73,7 +74,7 @@ end
 local function drop()
   if K.aliveTimer then K.aliveTimer:stop(); K.aliveTimer = nil end
   local wv = K.wv
-  K.wv, K.visible, K.placed = nil, false, false
+  K.wv, K.visible, K.placed, K.minimized, K.unzoomed = nil, false, false, nil, nil
   if wv then wv:delete() end
 end
 
@@ -100,7 +101,8 @@ local function build(opts)
   local fh = assert(io.open(opts.dir .. "/chart.html"))
   local html = fh:read("a")
   fh:close()
-  html = dofile(opts.dir .. "/theme.lua").inline(html, opts.dir)
+  Frame = Frame or dofile(opts.dir .. "/frame.lua")
+  html = Frame.inline(dofile(opts.dir .. "/theme.lua").inline(html, opts.dir), "chart", { resize = true })
   local tokens, points = "{}", ""
   if not demo then tokens, points = inert(tokensText(opts.tokens)), inert(readAll(opts.history) or "") end
   html = html:gsub("/%*__INIT__%*/null", function() return init end)
@@ -110,6 +112,7 @@ local function build(opts)
   local uc = hs.webview.usercontent.new("chart")
   uc:setCallback(function(msg)
     local body = type(msg.body) == "table" and msg.body or {}
+    if Frame.handle(K, body, { min = MIN, close = function() K.closeTimer = hs.timer.doAfter(0, conceal) end }) then return end
     if body.type == "copy" and type(body.text) == "string" then
       hs.pasteboard.setContents(body.text)
     elseif body.type == "close" then
@@ -117,14 +120,10 @@ local function build(opts)
     end
   end)
 
-  -- The page runs under the title bar (chart.html pads its top 32px): on macOS 26 and later
-  -- a webview window's own title bar is see-through and shows the desktop behind it. The page
-  -- is always dark (theme.css), so the window is too, which keeps the title readable in light mode.
   local scr = hs.screen.mainScreen():frame()
-  local w, h = math.min(WIDTH, scr.w - 80), math.min(HEIGHT, scr.h - 80) + 32
-  K.wv = hs.webview.new({ x = scr.x + (scr.w - w) / 2, y = scr.y + (scr.h - h) / 3, w = w, h = h },
-      { developerExtrasEnabled = false }, uc)
-    :windowStyle({ "titled", "closable", "resizable", "miniaturizable", "fullSizeContentView" })
+  local w, h = math.min(WIDTH, scr.w - 80), math.min(HEIGHT, scr.h - 80)
+  K.wv = Frame.style(hs.webview.new({ x = scr.x + (scr.w - w) / 2, y = scr.y + (scr.h - h) / 3, w = w, h = h },
+      { developerExtrasEnabled = false }, uc), { resize = true })
     :darkMode(true)
     :windowTitle(demo and "Claude Usage (demo data)" or "Claude Usage")
     :deleteOnClose(false)

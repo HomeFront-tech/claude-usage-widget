@@ -6,6 +6,7 @@
 -- broken one. Which skins exist, and their names and groups, come from the skins instance.
 
 local W = {}
+local Frame -- frame.lua, loaded with the first window
 
 local BASE_URL = "https://claude-buddy.invalid/wardrobe" -- never fetched; gives localStorage an origin
 local USER_SKINS = "/Library/Application Support/claude-usage-widget/skins"
@@ -58,7 +59,8 @@ function W.page(opts)
   local draw = assert(readFile(dir .. "/buddy_draw.js"), "buddy_draw.js is missing")
   local tags = skinTags(list, { opts.userDir or (os.getenv("HOME") .. USER_SKINS), dir .. "/skins" })
   local data = escape(hs.json.encode(init))
-  html = dofile(dir .. "/theme.lua").inline(html, dir)
+  Frame = Frame or dofile(dir .. "/frame.lua")
+  html = Frame.inline(dofile(dir .. "/theme.lua").inline(html, dir), "wardrobe", { resize = true })
   html = html:gsub("/%*__BUDDY_DRAW__%*/", function() return draw end)
   html = html:gsub("/%*__INIT__%*/null", function() return data end)
   html = html:gsub("<!%-%-__SKINS__%-%->", function() return tags end)
@@ -125,7 +127,7 @@ end
 
 function W.close()
   local wv = W.wv
-  W.wv, W.uc, W.opts, W.state = nil, nil, nil, nil
+  W.wv, W.uc, W.opts, W.state, W.minimized, W.unzoomed = nil, nil, nil, nil, nil, nil
   if wv then wv:delete() end
 end
 
@@ -136,6 +138,7 @@ function W.open(opts)
   if W.wv then
     W.opts = opts
     W.update({ current = opts.current, shuffle = opts.shuffle or false })
+    Frame.restore(W)
     W.wv:show():bringToFront(true)
     hs.focus()
     return
@@ -144,16 +147,17 @@ function W.open(opts)
   W.opts, W.state = opts, {}
 
   W.uc = hs.webview.usercontent.new("wardrobe")
-  W.uc:setCallback(function(msg) W.handle(msg.body) end)
+  W.uc:setCallback(function(msg)
+    if not Frame.handle(W, msg.body, { min = { w = 640, h = 560 }, close = function() W.closeTimer = hs.timer.doAfter(0, W.close) end }) then
+      W.handle(msg.body)
+    end
+  end)
   local scr = hs.screen.mainScreen():frame()
-  local w, h = math.min(1000, scr.w - 40), math.min(740 + 32, scr.h - 40)
-  -- Under the title bar, and always dark, for the reasons given in chart.lua.
-  W.wv = hs.webview.new({ x = scr.x + (scr.w - w) / 2, y = scr.y + (scr.h - h) / 3, w = w, h = h },
-      { developerExtrasEnabled = false }, W.uc)
-    :windowStyle({ "titled", "closable", "resizable", "miniaturizable", "fullSizeContentView" })
+  local w, h = math.min(1366, scr.w - 40), math.min(1040, scr.h - 40)
+  W.wv = Frame.style(hs.webview.new({ x = scr.x + (scr.w - w) / 2, y = scr.y + (scr.h - h) / 3, w = w, h = h },
+      { developerExtrasEnabled = false }, W.uc), { resize = true })
     :darkMode(true)
     :windowTitle("Wardrobe")
-    :allowTextEntry(true) -- the search box
     :deleteOnClose(true)
     :windowCallback(function(action, wv)
       if action == "closing" and W.wv == wv then W.wv, W.uc, W.opts, W.state = nil, nil, nil, nil end
