@@ -1,38 +1,33 @@
--- Claude Duet's share of this week: what each check stores, and the line the card shows.
+-- Claude Duet's part of the weekly limit: what each check stores, and the line the card shows.
 return function(t, dir)
   local D = dofile(dir .. "/duet_usage.lua")
-  local DAY = 24 * 3600
-  local reset = 1798189200 -- the weekly reset, as the usage API gives it
-  local function row(at, pct, weekReset)
-    return { t = at, b = { ["Claude Duet"] = pct, ["Claude Code"] = 60 },
-      r = { ["Week · all models"] = weekReset or reset } }
+  local W = dofile(dir .. "/usage_widget.lua")
+  local now = os.time()
+  local function check(share, week, reset)
+    return { ok = true, plan = "max", fetched_at = now, credits = {},
+      limits = { { label = "Week · all models", pct = week, severity = "normal", resets_at = reset or now + 86400 } },
+      breakdown = { { name = "Claude Code", pct = 100 - share }, { name = "Claude Duet", pct = share } } }
   end
 
   t.eq(D.historyField(nil), nil, "no breakdown, no history field")
-  t.eq(D.historyField({ { name = "Claude Duet", pct = 23 } })["Claude Duet"], 23, "history keeps each product by name")
   t.eq(D.historyField({ { name = "Chats" } }), nil, "rows without a share are not stored")
+  t.eq(W.historyRow(check(23, 33)).b["Claude Duet"], 23, "each check's history row keeps Duet's share")
+  t.eq(W.historyRow({ limits = {} }).b, nil, "no breakdown leaves the history row as it was")
 
-  local now = reset - 2 * DAY
-  local rows = { row(reset - 8 * DAY, 40, reset - 7 * DAY), row(reset - 5 * DAY, 10), row(reset - 3 * DAY, 15), row(reset - 2 * DAY, 23) }
-  local info = D.thisWeek(rows, now)
-  t.eq(info.pct, 23, "latest share this week")
-  t.eq(info.change, 13, "change since this week's first check")
-  t.eq(info.since, reset - 5 * DAY, "the first check of this week, not last week's")
-  t.eq(D.line(info), "Claude Duet: 23% of this week, up 13 points since the first check", "line when Duet went up")
+  -- Real numbers a day apart: the share fell only because Claude Code used more.
+  t.eq(D.line(check(23, 33), now), "Claude Duet: about 8% of your weekly limit", "share of the used part, not of the limit")
+  t.eq(D.line(check(16, 46), now), "Claude Duet: about 7% of your weekly limit", "a falling share is not falling use")
+  t.eq(D.line(check(5, 10), now), "Claude Duet: under 1% of your weekly limit", "a small amount is not shown as 0%")
+  t.eq(D.line(check(0, 46), now), nil, "no use, no line")
+  t.eq(D.line(check(16, 46, now - 60), now), nil, "last week's numbers are not this week's")
+  t.eq(D.line({ breakdown = { { name = "Claude Duet", pct = 16 } } }, now), nil, "no weekly limit, no line")
+  t.eq(D.line({ limits = { { label = "Week · all models", pct = 46 } } }, now), nil, "no Duet, no line")
 
-  local down = D.thisWeek({ row(reset - 4 * DAY, 30), row(reset - 2 * DAY, 25) }, now)
-  t.eq(D.line(down), "Claude Duet: 25% of this week, down 5 points since the first check", "line when Duet went down")
-
-  local one = D.thisWeek({ row(reset - 2 * DAY, 23) }, now)
-  t.eq(one.since, nil, "one check this week claims no change")
-  t.eq(D.line(one), "Claude Duet: 23% of this week", "line with one check")
-
-  local same = D.thisWeek({ row(reset - 4 * DAY, 23), row(reset - 2 * DAY, 23) }, now)
-  t.eq(D.line(same), "Claude Duet: 23% of this week, no change since the first check", "line when unchanged")
-
-  t.eq(D.line(D.thisWeek({ row(reset - 2 * DAY, 23.4) }, now)), "Claude Duet: 23% of this week", "share rounds to a whole percent")
-  t.eq(D.thisWeek({ row(reset - 2 * DAY, 23) }, reset + DAY), nil, "after the week has reset there is nothing to show")
-  t.eq(D.thisWeek({ { t = reset - DAY, b = { ["Claude Code"] = 60 }, r = { ["Week · all models"] = reset } } }, now), nil, "no Duet share, no line")
-  t.eq(D.thisWeek({ { t = reset - DAY, b = { ["Claude Duet"] = 9 } } }, now), nil, "no weekly reset recorded, no line")
-  t.eq(D.line(nil), nil, "no info, no line")
+  local P = dofile(dir .. "/providers.lua")
+  W.inject({ settings = P.settings({}), data = check(16, 46), lastError = false, tokens = false })
+  local out = {}
+  for _, e in ipairs((W.elements(now))) do if e.type == "text" then out[#out + 1] = e.text:getString() end end
+  local card = table.concat(out, "|"):gsub("%s+", " ") -- the card wraps long lines
+  t.eq(card:match("This week: .*"), "This week: Claude Code 84% · Claude Duet 16%|Claude Duet: about 7% of your weekly limit",
+    "the card shows Duet's line under the breakdown")
 end

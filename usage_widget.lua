@@ -55,7 +55,8 @@ local LAST_KEY = "claudeUsageWidget.lastData" -- last good numbers, shown again 
 local TICK = 30     -- seconds between redraws (countdowns and "updated" age)
 local W, PAD = 264, 16
 
--- Usage history: one JSON line per check, {t, v = {label = pct}, r = {label = resets_at}}.
+-- Usage history: one JSON line per check, {t, v = {label = pct}, r = {label = resets_at},
+-- b = {product = share of the week's use}}.
 local HIST_DIR = os.getenv("HOME") .. "/Library/Application Support/claude-usage-widget"
 local HIST = HIST_DIR .. "/history.jsonl"
 local HIST_OLD = HIST_DIR .. "/history-old.jsonl" -- checks past KEEP_DAYS: kept, but not loaded
@@ -243,7 +244,7 @@ local function historyRow(res)
   local v, r = {}, {}
   for _, l in ipairs(res.limits or {}) do v[l.label], r[l.label] = l.pct, l.resets_at end
   local p = { t = res.fetched_at or os.time(), v = v, r = r }
-  p.b = DuetUsage.historyField(res.breakdown) -- each product's share of the week (Claude Duet among them)
+  p.b = DuetUsage.historyField(res.breakdown) -- each product's share of the week's use
   if type(res.plan) == "string" and res.plan ~= "" then p.p = res.plan end
   for _, credit in ipairs(res.credits or {}) do
     if credit.label == "Extra usage" and type(credit.used) == "number" then p.x = credit.used; break end
@@ -256,30 +257,6 @@ local function record(res)
   local ok, err = writeLines(HIST, "a", hs.json.encode(p) .. "\n")
   if not ok then print("ClaudeUsage history: " .. tostring(err)) end
   return p
-end
-
--- Claude Duet's share this week, for the card: the last eight days of history rows that carry
--- a breakdown, oldest first (seeded from the history file once, then kept up by each check).
-local DUET_KEEP = 8 * 24 * 3600
-local duetRows, duetInfo = {}, nil
-local function seedDuetRows(now)
-  local f = io.open(HIST)
-  if not f then return end
-  for line in f:lines() do
-    local ok, p = pcall(hs.json.decode, line)
-    if ok and type(p) == "table" and type(p.t) == "number" and type(p.b) == "table" and p.t >= now - DUET_KEEP then
-      duetRows[#duetRows + 1] = p
-    end
-  end
-  f:close()
-  duetInfo = DuetUsage.thisWeek(duetRows, now)
-end
-local function trackDuet(p, now)
-  if type(p.b) == "table" then duetRows[#duetRows + 1] = p end
-  local kept = {}
-  for _, r in ipairs(duetRows) do if r.t >= now - DUET_KEEP then kept[#kept + 1] = r end end
-  duetRows = kept
-  duetInfo = DuetUsage.thisWeek(duetRows, now)
 end
 
 -- Check before the first poll overwrites the evidence of time away.
@@ -869,7 +846,7 @@ local function claudeSection(els, now)
       els[#els + 1] = { type = "text", text = summary, frame = { x = PAD, y = y, w = W - 2 * PAD, h = h } }
       y = y + h + 4
     end
-    local duet = DuetUsage.line(duetInfo) -- Claude Duet's share and how it moved this week
+    local duet = DuetUsage.line(data, now)
     if duet then
       local summary, h = wrapped(duet, 11, C.dim, W - 2 * PAD)
       els[#els + 1] = { type = "text", text = summary, frame = { x = PAD, y = y, w = W - 2 * PAD, h = h } }
@@ -1050,7 +1027,6 @@ local function refresh()
       data, lastError = res, nil
       hs.settings.set(LAST_KEY, res)
       local point = record(res)
-      trackDuet(point, os.time())
       if M.chartWin then M.chartWin.push(point, res) end
       checkAlerts("claude", res)
     else
@@ -1230,7 +1206,6 @@ function M.start()
     return M
   end
   local gap, pruned, pruneErr = M.prepareHistory()
-  seedDuetRows(os.time())
   M.gap = gap or hs.settings.get(GAP_KEY)
   if not P.gapText(M.gap) then M.gap = nil end
   hs.settings.set(GAP_KEY, M.gap)
