@@ -42,7 +42,9 @@ local function inert(s) return (s:gsub("<", "\\u003c")) end
 
 -- Runs fn(result, error) once the page has answered; a page that's gone never answers.
 local function js(code, fn)
-  if K.wv then K.wv:evaluateJavaScript(code, fn) end
+  if not K.wv then return end
+  -- hs.webview refuses a nil callback that is passed along
+  if fn then K.wv:evaluateJavaScript(code, fn) else K.wv:evaluateJavaScript(code) end
 end
 
 -- In the middle of the main screen, the first time and whenever its old screen is gone.

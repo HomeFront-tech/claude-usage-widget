@@ -62,7 +62,9 @@ return function(t, dir)
       local w = { shown = 0, hidden = 0, deleted = 0, js = {} }
       made[#made + 1] = w
       return setmetatable(w, { __index = function(_, k)
-        return function(self, a, b)
+        return function(self, ...)
+          local a, b = ...
+          if k == "evaluateJavaScript" and select("#", ...) == 2 and b == nil then error("nil callback") end -- as hs.webview does
           if k == "show" then self.shown = self.shown + 1
           elseif k == "hide" then self.hidden = self.hidden + 1
           elseif k == "delete" then self.deleted = self.deleted + 1
