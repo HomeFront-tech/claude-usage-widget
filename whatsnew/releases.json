@@ -1,7 +1,7 @@
 {
   "releases": [
     {
-      "version": "next",
+      "version": "1.21.0",
       "title": "The Glow-Up",
       "summary": "A brand-new usage window, a glass card, a Wardrobe full of better skins, and Christmas.",
       "hero": {
@@ -116,7 +116,7 @@
         "new": [
           "A redesigned usage window: Overview, Tokens, Limits and History.",
           "Your records: most tokens, sessions and API value in a day, busiest hour and longest run of days.",
-        "The desktop card is real macOS glass on macOS 26 and later.",
+          "The desktop card is real macOS glass on macOS 26 and later.",
           "The Wardrobe: every skin with a live preview, search and favourites.",
           "Ten Christmas skins, a snowy corner and Christmas skits (December 1 to 26).",
           "keep_running = true opens Buddy again if something stops the app (off unless you set it)."
@@ -126,7 +126,7 @@
           "The usage window, Wardrobe, setup and What's New share one look, with no title bar, bigger text and sharper pixel art.",
           "21 skins redrawn.",
           "Prices for Opus 5.6 and Sonnet 5.6.",
-        "Token counts and API value refresh every 20 seconds while the usage window is open.",
+          "Token counts and API value refresh every 20 seconds while the usage window is open.",
           "Works with Claude Code 2.1.354."
         ],
         "fixed": [
