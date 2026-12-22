@@ -89,6 +89,13 @@
   .facts b { font-size: 17px; font-weight: 650; }
   .facts small { display: block; font-size: 13px; color: #b3a69b; }
 
+  .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .side > :last-child { flex: 1; }
+  .records { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 32px; margin-top: 6px; }
+  .records div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid rgba(255, 230, 208, .08); }
+  .records small { display: block; font-size: 13px; color: #b3a69b; }
+  .records b { font: 700 22px var(--font-display); font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+
   /* pictures */
   svg { display: block; }
   svg text { font: 12.5px var(--font); fill: #b3a69b; }
@@ -398,6 +405,53 @@ function tileTotals(data) {
   }
   return tileCache.totals;
 }
+// Your best days and hours, over everything recorded. Days made of estimates can't set a record.
+function records(data) {
+  tileTotals(data);
+  if (tileCache.records) return tileCache.records;
+  const days = new Map(), hours = new Map();
+  const midnight = (t) => { const d = new Date(t * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
+  const at = (t) => { const k = midnight(t); if (!days.has(k)) days.set(k, { t: k, tokens: 0, cost: 0, replies: 0, prompts: 0, ids: new Set(), listed: 0, src: "logs" }); return days.get(k); };
+  for (const r of data.recs) {
+    if (r.src === "est" || r.t > data.now) continue;
+    const d = at(r.t);
+    let n = 0;
+    for (const v of Object.values(r.m)) { n += tokenCount(v); d.cost += v[5] || 0; d.replies += v[4] || 0; }
+    d.tokens += n; d.src = weaker(d.src, r.src);
+    for (const id of r.s) d.ids.add(id);
+    if (r.src !== "stats") hours.set(r.t, (hours.get(r.t) || 0) + n);
+  }
+  for (const p of data.prompts) { const d = at(p.t); d.prompts += p.n; for (const id of p.s) d.ids.add(id); }
+  for (const a of data.activity) at(a.t).listed += a.sessions;
+  const all = [...days.values()].sort((a, b) => a.t - b.t), today = midnight(data.now);
+  const when = (t) => t === today ? "Today" : fullDay(t);
+  const best = (of) => all.reduce((a, b) => of(b) > (a ? of(a) : 0) ? b : a, null);
+  const out = [], add = (k, name, of, text) => { const d = best(of); if (d) out.push({ k, name, value: text(d), when: when(d.t) }); };
+  const mark = (d, rough) => d.src === "partial" ? "≥" : d.src === "stats" && rough ? "≈" : "";
+  const sessions = (d) => Math.max(d.ids.size, d.listed);
+  add("tokens", "Most tokens in a day", d => d.tokens, d => mark(d, cacheHidden()) + big(d.tokens));
+  add("cost", "Highest API value in a day", d => d.cost, d => mark(d, true) + money(d.cost));
+  add("sessions", "Most sessions in a day", sessions, d => (d.listed > d.ids.size ? "≈" : "") + sessions(d));
+  add("replies", "Most replies in a day", d => d.replies, d => (d.src === "logs" ? "" : "≥") + big(d.replies));
+  const hour = [...hours].reduce((a, b) => b[1] > a[1] ? b : a, [0, 0]);
+  if (hour[1] > 0) out.push({ k: "hour", name: "Busiest hour", value: big(hour[1]), when: `${when(midnight(hour[0]))}, ${clock(hour[0])}` });
+  // the longest run of days with any use; today not being used yet doesn't end one
+  let run = null, top = null;
+  for (const d of all) {
+    if (!(d.tokens > 0 || d.prompts || sessions(d))) continue;
+    const next = run && new Date(run.to * 1000);
+    if (next) next.setDate(next.getDate() + 1);
+    run = next && next.getTime() / 1000 === d.t ? { from: run.from, to: d.t, n: run.n + 1 } : { from: d.t, to: d.t, n: 1 };
+    if (!top || run.n >= top.n) top = run;
+  }
+  const yesterday = new Date(today * 1000); yesterday.setDate(yesterday.getDate() - 1);
+  if (top) out.push({ k: "run", name: "Longest run of days", value: `${top.n} day${top.n === 1 ? "" : "s"}`,
+    when: top.to >= yesterday.getTime() / 1000 ? `Since ${fullDay(top.from)}, still going` : `${day(top.from)} – ${fullDay(top.to)}` });
+  add("prompts", "Most prompts in a day", d => d.prompts, d => big(d.prompts));
+  return tileCache.records = out;
+}
+const recordList = (data, keys) => `<div class="records">${records(data).filter(r => !keys || keys.includes(r.k)).map(r =>
+  `<div data-record="${r.k}"><span>${esc(r.name)}<small>${esc(r.when)}</small></span><b>${esc(r.value)}</b></div>`).join("")}</div>`;
 // Shares of the cache and the average price always use raw totals, even with cache reads left out.
 function efficiencyStats(T) {
   const hit = v => v[0] + v[2] + v[3] ? v[3] / (v[0] + v[2] + v[3]) * 100 : null;
@@ -801,8 +855,9 @@ function overviewPage() {
       <p class="soft">${esc(`${tokenMark(T, "cost")}${money(T.totals[5])} API value · ${big(T.totals[4])} ${T.totals[4] === 1 ? "reply" : "replies"} · ${T.sessions.size} ${T.sessions.size === 1 ? "session" : "sessions"}`)}</p>
       <div class="head" style="margin:16px 0 4px"><h2>The last two weeks</h2>${cacheSwitch()}</div>
       ${columns("days", { W: roomFor(WIDE), H: Math.max(230, Math.min(460, innerHeight - 600)), cols: barsOf(F), fmt: axisText(F.M), name: "Tokens per day over the last two weeks" })}${keyOf(usedSeries(F))}</section>
-    <section class="card"><div class="head"><h2>Models today</h2></div>${rows.length ? `<div class="round">${ring(slices, big(total), "tokens")}</div>
-      <div class="list">${rows.slice(0, 6).map(r => `${dot(r.slot)}<span>${esc(r.name)}</span><em>${esc(big(r.v))}</em><b>${share(r.v / total)}</b>`).join("")}</div>` : none("Nothing yet today", "The first reply starts the count.")}</section></div>
+    <div class="side"><section class="card"><div class="head"><h2>Models today</h2></div>${rows.length ? `<div class="round">${ring(slices, big(total), "tokens")}</div>
+      <div class="list">${rows.slice(0, 6).map(r => `${dot(r.slot)}<span>${esc(r.name)}</span><em>${esc(big(r.v))}</em><b>${share(r.v / total)}</b>`).join("")}</div>` : none("Nothing yet today", "The first reply starts the count.")}</section>
+      <section class="card"><div class="head"><h2>Your records</h2><button class="quiet" data-act="page" data-val="history">See all</button></div>${recordList(data, ["tokens", "cost", "sessions"])}</section></div></div>
     <div class="tiles">${TOKEN_WINDOWS.map((w, i) => [w, totals[i]]).filter(([w]) => w.k !== "today").map(([w, S]) => `<button class="card tile" data-act="open" data-val="${w.k}"><span>${esc(w.text)}</span><b>${esc(S.count ? tokenMark(S) + big(tokenCount(S.totals)) : "–")}</b><small>${esc(S.count ? tokenMark(S, "cost") + money(S.totals[5]) + " API value" : "No use")}</small></button>`).join("")}</div>
     ${tokenNotes(T, totals.some(S => S.partial), totals.some(S => S.estimated || S.costEstimated))}`;
 }
@@ -987,13 +1042,13 @@ function historyPage() {
   const markOf = (m) => T.M.k === "prompts" ? "" : m.src === "partial" || m.missing.size ? "≥" : m.src === "est" || (m.src === "stats" && T.M.k === "cost") ? "≈" : "";
   TIPS.months = (i) => { const m = months[i]; return `<h3>${esc(new Date(m.t * 1000).toLocaleDateString([], { month: "long", year: "numeric" }))}</h3>` + [...T.seriesList].reverse().filter(s => m.seg[s.key] > 0).map(s => tipRow(s.slot, s.name, valueText(T, m.seg[s.key]))).join("")
     + tipRow(null, "Total", markOf(m) + valueText(T, m.total), "total") + (m.paid ? tipRow(null, "Paid", paidText(m.paid)) : ""); };
-  const top = T.bars.reduce((a, b) => b.total > a.total ? b : a, T.bars[0]);
   const used = T.seriesList.filter(s => months.some(m => m.seg[s.key] > 0));
   return head + `<section class="card"><div class="hero">${esc(mark + valueText(T, total))}<small>${esc(T.M.unit)}</small></div><p class="soft">${esc(`Since ${fullDay(T.from)}${paid ? ` · ${paidText(paid)} paid in ${billing.charges.length} payment${billing.charges.length === 1 ? "" : "s"}` : ""}`)}</p>
       <div style="height:10px"></div>${columns("months", { W: roomFor(), H: 270, cols: monthCols, fmt: axisText(T.M), thick: 74, name: T.M.text + " by month" })}${used.length > 1 ? keyOf(used) : ""}</section>
+    <section class="card"><h2>Your records${cacheHidden() ? '<span class="soft small"> · without cache reads</span>' : ""}</h2>${recordList(tokenData())}</section>
     <section class="card"><div class="head"><h2>Every day</h2><span class="scale">Less ${[0, 1, 2, 3, 4].map(n => `<i style="background:${heat(n)}"></i>`).join("")} More</span></div>${calendar(T)}</section>
     <section class="card">${facts([["Plan", live ? live.plan : "–", live && !live.inferred ? "Renews " + day(live.to) : ""], ["Prompts", big(T.promptTotal)], ["Sessions", (T.sessionsEstimated ? "≈" : "") + big(T.sessionTotal)],
-      ["Tokens", historyMark(T, "tokens") + big(sum4(T.totals))], ["API value", historyMark(T, "cost") + money(T.totals[5])], ["Busiest day", top.total ? fullDay(top.t) : "–", top.total ? (faded(T, top) ? "≈" : "") + valueText(T, top.total) : ""]])}</section>
+      ["Tokens", historyMark(T, "tokens") + big(sum4(T.totals))], ["API value", historyMark(T, "cost") + money(T.totals[5])]])}</section>
     ${monthTable(T)}
     <p class="note">${esc(INIT.demo ? "Demo data. " : !INIT.importHistory ? "Only Claude Code's recent logs. For older history, turn it on in setup (Option-click the buddy) or set import_history = true in config.lua. "
       : `From Claude Code's logs, /stats totals and prompt history on this Mac${archive.computed && DATE_RE.test(archive.computed) ? `, daily totals through ${day(localDay(archive.computed))}` : ""}. `)}${
@@ -1114,7 +1169,10 @@ function render() {
   if (held && held.act) for (const b of document.querySelectorAll("[data-act]")) if (b.dataset.act === held.act && b.dataset.val === held.val) { b.focus(); break; }
 }
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b) act(b.dataset.act, b.dataset.val); });
-document.addEventListener("mousemove", (e) => {
+let mouse = null;
+document.addEventListener("mousemove", hover);
+function hover(e) {
+  mouse = e;
   const mark = e.target.closest && e.target.closest("[data-tip]"), tip = $("tip");
   let html = "";
   if (mark) {
@@ -1126,14 +1184,18 @@ document.addEventListener("mousemove", (e) => {
   tip.innerHTML = html;
   const x = e.clientX + 16 + tip.offsetWidth > window.innerWidth - 8 ? e.clientX - 16 - tip.offsetWidth : e.clientX + 16;
   tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, Math.min(window.innerHeight - tip.offsetHeight - 8, e.clientY - 24)) + "px";
-});
+}
 document.addEventListener("mouseleave", () => { $("tip").hidden = true; });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") post({ type: "close" }); });
 let drawnFor = 0;
 const roomNow = () => $("page").clientWidth + "x" + innerHeight;
 window.addEventListener("resize", () => { if (roomNow() !== drawnFor) { drawnFor = roomNow(); requestAnimationFrame(render); } });
 window.onPoint = (p, cur) => { if (INIT.demo) return; if (p && p.t) points.push({ t: p.t, v: obj(p.v), r: obj(p.r) }); current = obj(cur); render(); };
-window.onTokens = (t) => { if (INIT.demo) return; tokMeta = obj(t); tokHours = toHours(tokMeta.hours); tokDesktop = toHours(tokMeta.desktop); archive = obj(tokMeta.archive); render(); };
+window.onTokens = (t) => { if (INIT.demo) return; tokMeta = obj(t); tokHours = toHours(tokMeta.hours); tokDesktop = toHours(tokMeta.desktop); archive = obj(tokMeta.archive);
+  const tip = !$("tip").hidden && mouse; // new numbers every few seconds must not close what you're reading
+  render();
+  if (tip) { const under = document.elementFromPoint(tip.clientX, tip.clientY); if (under) hover({ target: under, clientX: tip.clientX, clientY: tip.clientY }); }
+};
 // Out of sight, new numbers are still drawn as they come, but the clock isn't kept moving.
 let onScreen = true;
 window.onVisible = (on) => { onScreen = !!on; if (on) render(); return 1; };

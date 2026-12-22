@@ -329,6 +329,8 @@ def merge_hours(old, new):
         for model, om in (o.get("m") or {}).items():
             nm = n["m"].get(model)
             n["m"][model] = list(om) if nm is None else [max(a, b) for a, b in zip(om, nm)]
+            if nm is not None and all(a <= b for a, b in zip(om[:5], nm)):
+                n["m"][model][5] = nm[5]  # the logs hold every reply: their price is exact, the stored one may be a guess
         n["s"] += [s for s in o.get("s") or [] if s not in n["s"]]
         if o.get("r"):
             n["r"] = 1
@@ -349,7 +351,10 @@ def merge_sessions(old, new):
     for sess, rows in old.items():
         have = new.setdefault(sess, {})
         for hour, row in rows.items():
-            have[hour] = [max(a, b) for a, b in zip(have[hour], row)] if hour in have else list(row)
+            fresh = have.get(hour)
+            have[hour] = list(row) if fresh is None else [max(a, b) for a, b in zip(fresh, row)]
+            if fresh is not None and fresh[0] >= row[0] and fresh[2] >= row[2]:
+                have[hour][1] = fresh[1]
     return new
 
 

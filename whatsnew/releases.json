@@ -16,7 +16,7 @@
       "slides": [
         {
           "title": "A brand-new usage window",
-          "text": "Rebuilt from scratch with four pages: Overview, Tokens, Limits and History. Plain bars, plain words, one colour per model. Click the card to open it.",
+          "text": "Rebuilt from scratch with four pages: Overview, Tokens, Limits and History. One colour per model, and your record days. Click the card to open it.",
           "scene": {
             "kind": "image",
             "file": "usage-window.jpg"
@@ -115,7 +115,8 @@
       "notes": {
         "new": [
           "A redesigned usage window: Overview, Tokens, Limits and History.",
-          "The desktop card is real macOS glass on macOS 26 and later.",
+          "Your records: most tokens, sessions and API value in a day, busiest hour and longest run of days.",
+        "The desktop card is real macOS glass on macOS 26 and later.",
           "The Wardrobe: every skin with a live preview, search and favourites.",
           "Ten Christmas skins, a snowy corner and Christmas skits (December 1 to 26).",
           "keep_running = true opens Buddy again if something stops the app (off unless you set it)."
@@ -125,6 +126,7 @@
           "The usage window, Wardrobe, setup and What's New share one look, with no title bar, bigger text and sharper pixel art.",
           "21 skins redrawn.",
           "Prices for Opus 5.6 and Sonnet 5.6.",
+        "Token counts and API value refresh every 20 seconds while the usage window is open.",
           "Works with Claude Code 2.1.354."
         ],
         "fixed": [

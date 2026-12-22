@@ -11,12 +11,16 @@
 
 local F = {}
 
-F.RADIUS = 14
+F.RADIUS = 20
 
 local PAGE = [[
 <style>
   html { background: none !important; }
-  body { border-radius: %RADIUS%px; overflow: hidden; }
+  /* A body's own background fills the whole window, square corners too, so it is painted by a
+     layer inside instead, and everything is cut to the round shape. */
+  html { overflow: hidden; background: none; }
+  body { height: 100%; overflow: hidden; background: none !important; clip-path: inset(0 round %RADIUS%px); }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--page); }
   .wf-dots { position: fixed; left: 18px; top: 19px; display: flex; gap: 8px; z-index: 100; }
   .wf-dots button { width: 13px; height: 13px; padding: 0; border: 0; border-radius: 50%; position: relative; cursor: default;
     box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .28); }

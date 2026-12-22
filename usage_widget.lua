@@ -1314,7 +1314,14 @@ function M.start()
     if not (data and data.fetched_at and os.time() - data.fetched_at < 60) then refresh() end -- reloads reuse fresh numbers
     M.fetchTimer = hs.timer.doEvery(claudeRefresh(), refresh)
     scanTokens()
-    M.tokenTimer = hs.timer.doEvery(claudeRefresh(), scanTokens)
+    -- The logs are on this Mac, so reading them is cheap: often while the usage window is open.
+    local scanned = os.time()
+    M.tokenTimer = hs.timer.doEvery(20, function()
+      local open = M.chartWin and M.chartWin.visible
+      if not open and os.time() - scanned < math.min(120, claudeRefresh()) then return end
+      scanned = os.time()
+      scanTokens()
+    end)
     if CFG.chart_ready ~= false then M.prepareTimer = hs.timer.doAfter(8, M.prepareChart) end
   end
   local ids = {}

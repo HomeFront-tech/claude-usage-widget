@@ -5,6 +5,9 @@ return function(t, dir)
   t.ok(not page:find("__FRAME__", 1, true) and not page:find("%%[A-Z]+%%"), "frame: every placeholder is filled")
   t.ok(page:find("messageHandlers", 1, true) and page:find("chart", 1, true), "frame: talks to the page's own handler")
 
+  t.ok(page:find("clip-path: inset(0 round " .. F.RADIUS, 1, true) and page:find("background: none !important", 1, true),
+    "frame: round corners, with nothing painted outside them")
+
   local frame, did = { x = 100, y = 100, w = 900, h = 700 }, {}
   local state = { wv = { frame = function(_, f) if f then frame = f end return frame end,
     hswindow = function() return { minimize = function() did.min = true end, unminimize = function() did.back = true end, isMinimized = function() return did.min and not did.back end } end } }

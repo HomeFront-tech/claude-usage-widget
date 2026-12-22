@@ -1026,6 +1026,19 @@ module['main']()
         self.assertEqual(len(backups), 1, "the old numbers are copied first")
         self.assertEqual(json.loads(backups[0].read_text())["hours"][HOUR]["m"][MODEL][1], 8)
 
+    def test_rebuild_takes_the_logs_price_over_a_stored_guess(self):
+        self.write_log(self.logs / "s.jsonl", reply("msg_1", TS, out=70))
+        self.run_cli()
+        right = self.tally()["hours"][HOUR]["m"][MODEL][5]
+        state = self.state()
+        state["tally"]["hours"][HOUR]["m"][MODEL][5] = right + 1
+        for rows in state["sessions"].values():
+            rows[HOUR][1] = right + 1
+        (self.out / "tokens-state.json").write_text(json.dumps(state))
+        self.run_cli("--rebuild")
+        self.assertEqual(self.tally()["hours"][HOUR]["m"][MODEL][5], right)
+        self.assertEqual([rows[HOUR][1] for rows in self.state()["sessions"].values()], [right])
+
     def test_rebuild_adds_a_new_reply_to_an_hour_whose_older_log_is_gone(self):
         self.out.mkdir(parents=True)
         (self.out / "tokens.json").write_text(json.dumps({"hours": {

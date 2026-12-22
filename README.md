@@ -85,7 +85,8 @@ session or week got. Dashed parts are times with no checks.
 Plan-limit history starts the day you install it: the card saves a point every time it
 checks (every 5 minutes while your Mac is awake).
 
-**History** is everything back to your first day: a bar per month, a square per day and a table:
+**History** is everything back to your first day: a bar per month, your records (most tokens,
+sessions and API value in a day, busiest hour, longest run of days), a square per day and a table:
 
 ![History page](docs/history.png)
 
@@ -901,7 +902,7 @@ Leave the `grok` table out and none of this happens.
   once, at their final output count; and its hourly tallies (`tokens.json`, same folder)
   outlive Claude Code's own log cleanup. `--rebuild` rescans and merges: a count can rise
   but never fall, and tallies whose logs are gone stay. The tallies are copied to
-  `archive/` first. The card runs it every 5 minutes.
+  `archive/` first. The card runs it every 2 minutes, and every 20 seconds while the usage window is open.
 - Claude Desktop's Cowork sessions keep their logs in the Desktop app's own folder and
   aren't in Claude Code's daily totals, so they're tallied apart (`desktop` in
   `tokens.json`) and added on top.

@@ -459,6 +459,27 @@ assert(html().includes('title="Share of tokens without cache reads"'));
 go("history"); for (const r of cells().slice(1)) if (r[6]!=="–") assert(r[6].startsWith("≈"));
 """)
 
+    def test_records_are_the_real_bests(self):
+        self.page(r"""
+const at=(d,h=12)=>{const x=new Date(NOW*1000);x.setHours(h,0,0,0);x.setDate(x.getDate()-d);return x.getTime()/1000;};
+const H=(t,tok,cost,replies,ids)=>({t,m:{"claude-opus-5-6":[tok,0,0,0,replies,cost]},s:ids});
+tokHours=[H(at(9),900,1,4,["a"]), H(at(5),300,9,2,["a","b","c"]), H(at(4,9),500,2,30,["a"]), H(at(4,10),450,2,1,["b"]), H(at(3),1,0,1,["a"])];
+archive={}; go("history");
+const get=()=>Object.fromEntries(records(tokenData()).map(r=>[r.k,r]));
+let r=get();
+assert.equal(r.tokens.value,"950"); assert.equal(r.tokens.when,fullDay(at(4))); // two hours of one day beat one big hour
+assert.equal(r.hour.value,"900"); assert.equal(r.cost.value,"$9.00"); assert.equal(r.sessions.value,"3"); assert.equal(r.replies.value,"31");
+assert.equal(r.run.value,"3 days"); assert(!r.run.when.includes("still")); assert(!r.prompts);
+assert(html().includes("Most sessions in a day")); page="overview"; render(); assert(html().includes("Your records"));
+// an estimated day can't win; a daily total can, marked as about for its value
+const iso=(d)=>new Date(at(d)*1000).toISOString().slice(0,10);
+archive={days:{[iso(20)]:{m:{x:[99999,0,0,0,0,99]},e:2},[iso(15)]:{m:{x:[5000,0,0,0,0,50]},a:[0,12,0]}}}; render(); r=get();
+assert.equal(r.tokens.value,"5.0K"); assert.equal(r.cost.value,"≈$50.00"); assert.equal(r.sessions.value,"≈12");
+tokHours=[H(at(1),1,1,1,["a"]),H(at(0,0),7e4,1,1,["a"])]; archive={}; render(); r=get();
+assert.equal(r.tokens.when,"Today"); assert(r.run.when.includes("still going"));
+tokHours=[]; assert.deepEqual(records(tokenData()),[]);
+""")
+
     def test_overview_totals_are_worked_out_once(self):
         self.page(r"""
 tokHours=[hour(NOW),hour(NOW-86400)]; page="overview";
