@@ -81,16 +81,17 @@ local TERMINAL_APP = CFG.terminal or "Terminal" -- where Cmd-click opens Claude 
 -- Claude Code sessions for a job you hand Buddy (tasks.lua), on unless config.lua says
 -- tasks = false. Helpers live on this table (filled in after Telegram, below), like HC.
 -- stopped: sessions you just stopped, so "it ended" isn't said twice. model: what they
--- start on, config.lua tasks.model, Sonnet 5.5 when it's left out, Claude Code's own default
+-- start on, config.lua tasks.model, Sonnet 5.6 when it's left out, Claude Code's own default
 -- with model = false; effort: config.lua tasks.effort, Claude Code's own default when it's
 -- left out. A session they ask for by model or effort gets that one; with no model named,
 -- Sonnet reads the job and picks Sonnet, Opus or Fable for it, unless config.lua sets a model
 -- or tasks.route = false.
 local TK = { cfg = type(CFG.tasks) == "table" and CFG.tasks or {}, stopped = {} }
-TK.model = TK.cfg.model == nil and "claude-sonnet-5-5" or type(TK.cfg.model) == "string" and TK.cfg.model or nil
+TK.model = TK.cfg.model == nil and "claude-sonnet-5-6" or type(TK.cfg.model) == "string" and TK.cfg.model or nil
 -- The optional brain; see brain.lua. AI.peek_every: seconds between unprompted looks
 -- at the screen (0 = only windows it doesn't know).
-local AI = type(CFG.ai) == "table" and CFG.ai or nil
+-- ai.off: plain rules, with the table kept for the brain's return (setup.lua).
+local AI = type(CFG.ai) == "table" and not CFG.ai.off and CFG.ai or nil
 local Brain = AI and dofile(DIR .. "/brain.lua").configure(AI, NAME, type(CFG.grok) == "table",
   CFG.health == true or type(CFG.health) == "table", { tasks = CFG.tasks ~= false, projects = CFG.projects, owner = NAME,
   sessions = CFG.sessions == true, task_model = TK.model, task_effort = TK.cfg.effort,
@@ -779,9 +780,23 @@ end
 
 -- One pass over the window list: the front window (title, centre, id) and every
 -- Claude Code session on screen, noticing when one finishes.
+M.CC = dofile(DIR .. "/cc_status.lua") -- newer Claude Code: states come from its files, not titles
 local function scanWindows(app)
   local pid, t = app and app:pid(), now()
-  local front, alive, finished = nil, {}, {}
+  local front, alive, finished, marked = nil, {}, {}, false
+  local function note(id, topic, state, least)
+    local s = sessions[id]
+    alive[id] = true
+    if not s then
+      sessions[id] = { topic = topic, state = state, workSince = state == "work" and t or nil }
+      return
+    end
+    if s.state == "work" and state == "wait" and s.workSince and t - s.workSince >= (least or 0) then
+      finished[#finished + 1] = { s = s, id = id, secs = t - s.workSince }
+    end
+    if s.state ~= state then s.workSince = state == "work" and t or nil end
+    s.state, s.topic = state, topic
+  end
   for _, w in ipairs(hs.window.list(false) or {}) do
     local b = w.kCGWindowBounds
     if w.kCGWindowLayer == 0 and b and b.Width > 80 and b.Height > 80 then
@@ -790,23 +805,18 @@ local function scanWindows(app)
       end
       if TERMINAL_NAMES[w.kCGWindowOwnerName] then
         local state, topic = claudeTitle(w.kCGWindowName or "")
-        if state then
-          local id = w.kCGWindowNumber
-          local s = sessions[id]
-          alive[id] = true
-          if not s then
-            sessions[id] = { topic = topic, state = state, workSince = state == "work" and t or nil }
-          else
-            if s.state == "work" and state == "wait" and s.workSince then finished[#finished + 1] = { s = s, id = id, secs = t - s.workSince } end
-            if s.state ~= state then s.workSince = state == "work" and t or nil end
-            s.state, s.topic = state, topic
-          end
-        end
+        if state then marked = true; note(w.kCGWindowNumber, topic, state) end
       end
     end
   end
+  if not marked then
+    local list = M.CC.read(t)
+    for _, e in ipairs(list) do note(e.id, e.topic, e.state, M.CC.MIN_WORK) end
+    local here = front and TERMINALS[app:bundleID() or ""] and M.CC.match(front.title, list)
+    if here then front.session, front.state = here.id, here.state end -- id stays the window's
+  end
   for id in pairs(sessions) do if not alive[id] then sessions[id] = nil end end
-  for _, f in ipairs(finished) do sessionDone(f.s, front and front.id == f.id, f.secs) end
+  for _, f in ipairs(finished) do sessionDone(f.s, front and (front.session or front.id) == f.id, f.secs) end
   return front
 end
 
@@ -848,7 +858,7 @@ local function classify(app, title)
   local claude, learned
   local isBrowser = BROWSERS[bid] or false
   if TERMINALS[bid] then
-    local state = claudeTitle(title)
+    local state = claudeTitle(title) or M.frontState
     if state then claude = state == "wait" and "claudeWait" or "claudeWork" end
   end
   local known = M.knownMood(bid, name, ltitle, isBrowser)
@@ -1125,6 +1135,7 @@ local function openChat(opts)
     remember = Brain.remember,
     command = function(text) return Voice.command(text) or Brain.command(text, "chat") end,
     dictation = AI.dictation,
+    noFocus = opts.noFocus, -- opened by itself or by voice: the keyboard stays where it is
   })
 end
 
@@ -1225,7 +1236,7 @@ local function deliverJob(id, name)
   if not present and not phone then return end
   if not run.posted then Chat.post("assistant", text); run.posted = true end
   if present and not run.shown then
-    openChat({ quiet = true })
+    openChat({ quiet = true, noFocus = true }) -- you may be mid-sentence in another app
     say(jobLine(name, run.ok), "user", true)
     eventMood, eventUntil = "proud", now() + 3
     run.shown = true
@@ -1405,6 +1416,7 @@ local function pickSkin(id, auto)
   doAction("joy", 1.6)
   local own = Skins.lines("click")
   say(fill(own and own[1] or "Ta-da!"), not auto and "user" or nil)
+  if M.wardrobe then M.wardrobe.update({ current = id }) end
 end
 
 -- Hours between random skin changes, or nil when it's off.
@@ -1426,8 +1438,19 @@ end
 function M.setSkinShuffle(hours)
   hs.settings.set(SHUF.key, hours)
   hs.settings.set(SHUF.at, os.time())
+  if M.wardrobe then M.wardrobe.update({ shuffle = hours or false }) end
 end
 M.skinShuffleTick = SHUF.tick
+
+function SHUF.surprise() pickSkin(Skins.random() or Skins.current().id) end
+
+-- The Wardrobe window (wardrobe.lua): every skin with a preview.
+function M.openWardrobe()
+  M.wardrobe = M.wardrobe or dofile(DIR .. "/wardrobe.lua")
+  M.wardrobe.open({ dir = DIR, skins = Skins, current = Skins.current().id, shuffle = SHUF.get() or false,
+    choices = SHUF.hours, onPick = pickSkin, onSurprise = SHUF.surprise,
+    onShuffle = function(hours) M.setSkinShuffle(hours or nil) end })
+end
 
 function SHUF.menu()
   local cur = SHUF.get()
@@ -1439,16 +1462,16 @@ function SHUF.menu()
   return items
 end
 
--- Skin ▸ Surprise me, then a submenu per group, ticked on the skin it's wearing.
+-- Skin ▸ Wardrobe…, Surprise me, then a submenu per group, ticked on the skin it's wearing.
 local function skinMenu()
-  local cur, groups, others = Skins.current().id, {}, {}
+  local cur, groups = Skins.current().id, {}
   for _, s in ipairs(Skins.list()) do
     groups[s.group] = groups[s.group] or {}
     table.insert(groups[s.group], { title = s.name == "-" and "–" or s.name, -- a lone "-" would be a separator
       checked = s.id == cur, fn = function() pickSkin(s.id) end })
-    if s.id ~= cur then others[#others + 1] = s.id end
   end
-  local items = { { title = "Surprise me", fn = function() pickSkin(#others > 0 and pick(others) or cur) end },
+  local items = { { title = "Wardrobe…", fn = function() M.openWardrobe() end },
+    { title = "Surprise me", fn = SHUF.surprise },
     { title = "Change on its own", menu = SHUF.menu() }, { title = "-" } }
   for _, g in ipairs(Skins.groups()) do
     if groups[g.group] then items[#items + 1] = { title = g.label, menu = groups[g.group] } end
@@ -2021,6 +2044,7 @@ local function poll()
   local app = hs.application.frontmostApplication()
   local bid = app and app:bundleID() or ""
   local win = app and (scanWindows(app) or { title = "" })
+  M.frontState = win and win.state -- the front session's state, from its file
   if M.SYSTEM[bid] then app = nil end -- a system pop-up: sessions were scanned, the rest waits for a real app
   if app then
     local title = win.title
@@ -2036,8 +2060,8 @@ local function poll()
       FC.note(t, app, bid, title, stage == "count"); LC.tick(t, app, bid, title, win, stage == "count")
     end
     if away == "active" then HC.spot(t, app, bid, title) end
-    local sess = win.id and sessions[win.id]
-    if bid ~= HAMMERSPOON then lastWinId = win.id end
+    local sess = sessions[win.session or win.id or false]
+    if bid ~= HAMMERSPOON then lastWinId = win.session or win.id end
     local was = mood
     setMood(classify(app, title), app:name(), true) -- the look changes at once; the words wait (M.arrive)
     M.arrive(t, app, bid, title, win, sess, was)
@@ -2293,23 +2317,34 @@ end
 -- The Halloween theme: on by itself Oct 24–31 (config.lua `halloween` forces it). A theme
 -- that fails to load or breaks later leaves Buddy as it was.
 do -- a block, so its locals don't count toward the chunk's 200
+  local hooks = {
+    say = function(s) say(s, true, true) end, -- in the bubble, not the chat
+    act = doAction,
+    look = function(x, y, secs) -- a point on the canvas
+      local tl = M.canvas:topLeft()
+      lookAt, lookUntil = { x = tl.x + x, y = tl.y + y }, now() + secs
+    end,
+    burst = function(e, n, ox, oy, cx) for _ = 1, n do spawn(e, ox, oy, cx) end end,
+  }
   local ok, why = pcall(function()
     Theme = dofile(DIR .. "/halloween.lua").configure({ cfg = CFG, skins = Skins, palette = C, S = S, ground = GROUND,
       dirs = { DIR .. "/skits", HOME .. "/Library/Application Support/claude-usage-widget/skits" },
-      settings = hs.settings, now = now, log = print, hooks = {
-        say = function(s) say(s, true, true) end, -- in the bubble, not the chat
-        act = doAction,
-        look = function(x, y, secs) -- a point on the canvas
-          local tl = M.canvas:topLeft()
-          lookAt, lookUntil = { x = tl.x + x, y = tl.y + y }, now() + secs
-        end,
-        burst = function(e, n, ox, oy, cx) for _ = 1, n do spawn(e, ox, oy, cx) end end,
-      } })
+      settings = hs.settings, now = now, log = print, hooks = hooks })
   end)
   if not ok then
     pcall(print, "[buddy] Halloween theme didn't load: " .. tostring(why)) -- a note, never a crash
     Theme = setmetatable({ actions = {}, offset = function() return 0 end }, { __index = function() return function() end end })
   end
+  M.halloweenTheme = Theme
+  -- Christmas (Dec 1–26, config.lua `christmas` forces it), joined to Halloween as one theme
+  ok, why = pcall(function()
+    local Xmas = dofile(DIR .. "/christmas.lua")
+    M.xmas = Xmas.configure({ cfg = CFG, skins = Skins, palette = C, S = S, ground = GROUND,
+      dirs = { DIR .. "/skits/christmas", HOME .. "/Library/Application Support/claude-usage-widget/skits/christmas" },
+      settings = hs.settings, now = now, log = print, hooks = hooks })
+    Theme = Xmas.join(Theme, M.xmas)
+  end)
+  if not ok then pcall(print, "[buddy] Christmas theme didn't load: " .. tostring(why)) end
 end
 for k, v in pairs(Theme.actions) do ACTIONS[k] = ACTIONS[k] or v end
 if Brain then Brain.addPersona(Theme.persona) end
@@ -2867,8 +2902,10 @@ end
 
 -- Voice notes are written down on this Mac with whisper.cpp, like hold-to-talk in the chat.
 local function tgVoice(fileId, replyTo, m)
-  tgDictate = tgDictate or dofile(DIR .. "/dictate.lua").configure(AI and AI.dictation)
-  local why = AI and AI.dictation == false and "Voice notes are off (ai.dictation = false in config.lua)." or tgDictate.missing()
+  local dictation -- (voice notes work without a brain, so the switch counts either way)
+  if type(CFG.ai) == "table" then dictation = CFG.ai.dictation end
+  tgDictate = tgDictate or dofile(DIR .. "/dictate.lua").configure(dictation)
+  local why = dictation == false and "Voice notes are off (ai.dictation = false in config.lua)." or tgDictate.missing()
   if why then return M.tgSend(m, "I can't listen to voice notes yet. " .. why) end
   local tmp = hs.fs.temporaryDirectory() or "/tmp/"
   if tmp:sub(-1) ~= "/" then tmp = tmp .. "/" end
@@ -3546,7 +3583,9 @@ M.theme = Theme -- the Halloween theme; Theme.status() says what it's doing
 -- Play a skit now (the theme must be on): ClaudeBuddy.skit("hat-perch")
 M.skit = function(id) return Theme.skit(id) end
 -- Turn the Halloween theme on or off for this session (nil goes back to the dates); not saved.
-M.halloween = function(on) Theme.set(on) end
+M.halloween = function(on) if M.halloweenTheme then M.halloweenTheme.set(on) end end
+-- The same for Christmas.
+M.christmas = function(on) if M.xmas then M.xmas.set(on) end end
 -- A money comparison from the brain for the card's API value row; false when there's no brain or it can't ask.
 function M.compare(ctx, done) return Brain ~= nil and Brain.compare(ctx, done) or false end
 M.peek = function() return peek("screen", true) end

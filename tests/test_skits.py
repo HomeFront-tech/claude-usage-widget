@@ -240,6 +240,7 @@ class CheckSkits(unittest.TestCase):
         paths = sorted((ROOT / "skits").glob("*.json"))
         if not paths:
             self.skipTest("skits/ has no files yet")
+        paths += sorted((ROOT / "skits" / "christmas").glob("*.json"))
         report = check.check_all(paths)
         self.assertEqual({p: e for p, e in report.items() if e}, {})
 

@@ -408,7 +408,7 @@ function C.open(opts)
   html = html:gsub("/%*__INIT__%*/null", function()
     return (hs.json.encode({ title = opts.title or "Buddy", history = recent(), thinking = greet and true or false,
       dictation = opts.dictation ~= false, live = C.live, grow = C.maxGrow, base = h,
-      draft = hs.settings.get(DRAFT_KEY) }):gsub("</", "<\\/"))
+      draft = hs.settings.get(DRAFT_KEY) }):gsub("<", "\\u003c"))
   end)
 
   local function reply(text, err, meta)

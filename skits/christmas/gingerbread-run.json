@@ -1,0 +1,25 @@
+{
+  "id": "gingerbread-run",
+  "name": "Runaway biscuit",
+  "group": "cosy",
+  "weight": 3,
+  "length": 9,
+  "sprites": {
+    "ginger": {"pixel": 3, "colors": {"g": "#b9773c", "w": "#fff6e0", "e": "#3a2416", "r": "#d9353b", "b": "#2f9e62"}, "anims": {"run": {"fps": 6, "frames": [["...ggg...", "..ggggg..", "..gegeg..", "..gwwwg..", "...ggg...", "wggggggw.", "w.ggrgg.w", "..ggbgg..", "..gggg.g.", ".gg...gg.", "gg.....ww"], ["...ggg...", "..ggggg..", "..gegeg..", "..gwwwg..", "...ggg...", ".ggggggg.", "wwggrggww", "..ggbgg..", "..ggggg..", "...g.g...", "..ww.ww.."]]}}},
+    "crumb": {"pixel": 3, "colors": {"g": "#b9773c", "w": "#fff6e0"}, "anims": {"idle": {"frames": [["g..w", "gg.."]]}}}
+  },
+  "actors": [
+    {"sprite": "ginger", "layer": "front", "keys": [{"t": 0, "x": -20, "y": 158, "anim": "run"}, {"t": 2, "x": 45, "y": 158}, {"t": 3, "x": 45, "y": 158}, {"t": 5.5, "x": 220, "y": 158, "ease": "in"}], "bob": {"amp": 3, "hz": 2.4}},
+    {"sprite": "crumb", "layer": "front", "keys": [{"t": 5.8, "x": 178, "y": 158, "anim": "idle"}, {"t": 9, "x": 178, "y": 158}]}
+  ],
+  "buddy": [
+    {"t": 0.8, "look": [45, 140], "for": 1.6},
+    {"t": 1.8, "say": ["Hey! Come back, biscuit!", "Is that my snack? Running?"]},
+    {"t": 3.2, "look": [190, 140], "for": 2},
+    {"t": 3.8, "run": 45, "for": 1.4},
+    {"t": 5.4, "say": ["Too quick. Too crispy.", "Smart cookie."]},
+    {"t": 5.9, "run": 0, "for": 1.6},
+    {"t": 7.6, "action": "eat", "for": 1.2},
+    {"t": 7.8, "say": ["It left a crumb. Mine.", "Crumb acquired."]}
+  ]
+}

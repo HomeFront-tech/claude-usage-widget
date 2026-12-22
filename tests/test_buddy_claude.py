@@ -48,7 +48,7 @@ class BuddyClaudeTest(unittest.TestCase):
 
     def test_buddy_opus_uses_base_argv(self):
         argv = load_cli().build_argv("x", {})
-        self.assertEqual(argv[:8], buddy_claude.base_argv("claude-opus-5-5"))
+        self.assertEqual(argv[:8], buddy_claude.base_argv("claude-opus-5-6"))
 
     def test_fake_claude_saves_stdin_when_requested(self):
         with tempfile.TemporaryDirectory() as tmp:

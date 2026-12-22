@@ -179,8 +179,9 @@ class TaskTest(unittest.TestCase):
         self.assertIn("PermissionRequest", settings["hooks"])
 
     def test_pick_model_knows_the_names_they_say(self):
-        for said, model in (("Opus", "claude-opus-5-5"), ("opus 5.5", "claude-opus-5-5"), ("Opus 5", "claude-opus-5"),
-                            ("claude-opus-5-5", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"),
+        for said, model in (("Opus", "claude-opus-5-6"), ("Opus 5.6", "claude-opus-5-6"), ("sonnet 5.6", "claude-sonnet-5-6"),
+                            ("opus 5.5", "claude-opus-5-5"), ("Opus 5", "claude-opus-5"),
+                            ("claude-opus-5-5", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-6"),
                             ("Haiku 5.5", "claude-haiku-5-5"), ("fable", "claude-fable-5-2"),
                             ("Fable 5.2", "claude-fable-5-2"), ("claude-fable-5-2", "claude-fable-5-2"),
                             ("opus 4.7", "claude-opus-4-7"), ("fable 5.1", "claude-fable-5-1"), ("Sonnet 5", "claude-sonnet-5"),
@@ -330,6 +331,46 @@ class TaskTest(unittest.TestCase):
         ]) + "\nnot json\n")
         bt.hook(task["id"], {"hook_event_name": "Stop", "transcript_path": str(transcript)})
         self.assertEqual(self.events(task["id"])[-1]["text"], "All done.")
+
+    def test_clear_and_resume_keep_the_task_alive(self):
+        task = self.start()
+        for reason in ("clear", "resume"):
+            bt.hook(task["id"], {"hook_event_name": "SessionEnd", "reason": reason})
+            self.assertEqual(bt.load(task["id"])["state"], "waiting", reason)
+        bt.hook(task["id"], {"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"})
+        self.assertEqual(bt.load(task["id"])["state"], "ended")
+
+    def test_only_real_questions_mean_asking(self):
+        task = self.start()
+        before = len(self.events(task["id"]))
+        for kind in ("idle_prompt", "auth_success", "agent_completed", "elicitation_complete", "quota_auto_resume_fired"):
+            bt.hook(task["id"], {"hook_event_name": "Notification", "notification_type": kind, "message": "fyi"})
+            self.assertEqual(bt.load(task["id"])["state"], "working", kind)
+        self.assertEqual(len(self.events(task["id"])), before)
+        bt.hook(task["id"], {"hook_event_name": "Notification", "notification_type": "agent_needs_input", "message": "?"})
+        self.assertEqual(bt.load(task["id"])["state"], "asking")
+
+    def test_not_done_while_background_agents_run(self):
+        task = self.start()
+        with bt.edit(task["id"]) as t:
+            t["state"] = "working"
+        bt.hook(task["id"], {"hook_event_name": "Stop", "last_assistant_message": "Started two agents.",
+                             "background_tasks": [{"id": "a"}]})
+        self.assertEqual(bt.load(task["id"])["state"], "working")
+        self.assertNotIn("done", [e["kind"] for e in self.events(task["id"])])
+        bt.hook(task["id"], {"hook_event_name": "Stop", "last_assistant_message": "All done.", "background_tasks": []})
+        self.assertEqual(self.events(task["id"])[-1]["kind"], "done")
+
+    def test_send_never_answers_a_dialog_on_the_screen(self):
+        task = self.start()
+        real = bt.tmux
+        def fake(*args, **kw):
+            if args[0] == "capture-pane":
+                return subprocess.CompletedProcess([], 0, "What do you want to do?\n❯ 1. Stop and wait for limit to reset\n  2. Upgrade")
+            return real(*args, **kw)
+        with mock.patch.object(bt, "tmux", side_effect=fake), self.assertRaisesRegex(bt.TaskError, "showing a question"):
+            bt.send(task["id"], "hello")
+        self.assertEqual(self.typed(), "")
 
     def test_send_pastes_then_presses_enter(self):
         task = self.start()
@@ -616,7 +657,8 @@ class PermitTest(unittest.TestCase):
         paths = ("~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/Library/Keychains/**",
                  "~/.codex/auth.json", "~/.claude/.credentials.json", "~/.config/gh/hosts.yml",
                  "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/.docker/config.json",
-                 "~/.kube/config", "~/.local/share/opencode/auth.json", "~/.config/github-copilot/**", "~/.claude.json")
+                 "~/.kube/config", "~/.local/share/opencode/auth.json", "~/.config/github-copilot/**", "~/.claude.json",
+                 "~/.claude/sessions/*.key")
         expected = {"Bash(%s)" % command for command in commands}
         expected.update("%s(%s)" % (tool, path) for tool in ("Read", "Edit") for path in paths)
         self.assertEqual(set(off["permissions"]["deny"]), expected)
@@ -636,7 +678,7 @@ class PermitTest(unittest.TestCase):
                                  "/" + str(self.tasks.resolve() / "note.txt"), "/" + str(self.tasks.resolve() / "note.txt") + "/**",
                                  "/" + str(self.tasks / "Docs/*.txt"), "relative/**"):
                         self.assertIn("%s(%s)" % (tool, path), deny)
-                self.assertEqual(len(deny), 56 + 12 + (2 if approvals else 0))
+                self.assertEqual(len(deny), 58 + 12 + (2 if approvals else 0))
                 self.assertFalse([rule for rule in deny if rule.startswith("Write(")])
 
     def test_hook_settings_escapes_literal_globs_in_resolved_paths(self):
@@ -730,6 +772,8 @@ class PermitTest(unittest.TestCase):
 
     def test_summaries_are_tool_specific_and_keep_visible_commands(self):
         for tool, args, expected in (
+            ("Bash", {"command": "ls -la", "description": "List files"}, 'ls -la\nalso: {"description":"List files"}'),
+            ("Bash", {"command": "ls", "dangerouslyDisableSandbox": True}, 'ls\nalso: {"dangerouslyDisableSandbox":true}'),
             ("Bash", {"command": "echo one\necho two"}, r"echo one\necho two"),
             ("Edit", {"file_path": "src/app.lua"}, 'Edit: {"file_path":"src/app.lua"}'),
             ("Write", {"file_path": "src/app.lua"}, 'Write: {"file_path":"src/app.lua"}'),

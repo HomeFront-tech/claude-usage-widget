@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check Buddy skit files before they ship.
 
-  tools/check-skits                 # every skits/*.json, including sprites.json
+  tools/check-skits                 # every skits/*.json and skits/christmas/*.json, with their sprites.json
   tools/check-skits my-skit.json    # just these
 
 Prints one line per problem and exits 1 if there are any. The format is in
@@ -13,8 +13,9 @@ import re
 import sys
 from pathlib import Path
 
-GROUPS = {"bats", "spider", "visitors", "movies"}
-ANCHORS = {"top", "head", "face", "hand", "feet", "web", "spider"}
+GROUPS = {"bats", "spider", "visitors", "movies",  # Halloween
+          "pole", "snow", "cosy"}  # Christmas
+ANCHORS = {"top", "head", "face", "hand", "feet", "web", "spider", "tree"}
 BASE_COLORS = {"body", "shade", "shine", "eye", "white", "grey", "dark", "red",
                "yellow", "gold", "brown", "blue", "pink"}
 ACTIONS = {"joy", "startle", "hop", "wave", "look", "stretch", "dance", "blush",
@@ -240,7 +241,7 @@ def check_skit(skit, path, library):
     else:
         names(name, "name", errs)
     if not one_of(skit.get("group"), GROUPS):
-        errs.append("group must be bats, spider, visitors or movies")
+        errs.append("group must be bats, spider, visitors, movies, pole, snow or cosy")
     length = skit.get("length")
     valid_length = number(length, 0, 30, "length", errs, left_open=True)
     length = length if valid_length else 30
@@ -357,9 +358,11 @@ def check_all(paths):
 
 def main(argv):
     root = Path(__file__).resolve().parent.parent
-    folder = root / "skits"
-    paths = [Path(arg) for arg in argv] or [folder / "sprites.json", *sorted(
-        path for path in folder.glob("*.json") if path.name != "sprites.json")]
+    folders = [root / "skits", root / "skits" / "christmas"]
+    paths = [Path(arg) for arg in argv] or [
+        path for folder in folders if folder.is_dir()
+        for path in [folder / "sprites.json", *sorted(
+            p for p in folder.glob("*.json") if p.name != "sprites.json")]]
     report = check_all(paths)
     bad = 0
     for path, errs in report.items():

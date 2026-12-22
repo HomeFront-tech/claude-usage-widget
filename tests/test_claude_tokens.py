@@ -384,10 +384,10 @@ class PriceTableTest(unittest.TestCase):
             ((8, 40, .20), ["fable-5-2", "mythos-5-2"]),
             ((10, 50, .25), ["fable-5-1", "mythos-5-1"]),
             ((10, 50, 1), ["fable-5", "mythos-5"]),
-            ((4, 20, .20), ["opus-5-5"]),
+            ((4, 20, .20), ["opus-5-6", "opus-5-5"]),
             ((5, 25, .50), ["opus-5", "opus-4-8", "opus-4-7", "opus-4-6", "opus-4-5"]),
             ((15, 75, 1.50), ["opus-4-1", "opus-4"]),
-            ((2, 10, .10), ["sonnet-5-5"]), ((2, 10, .20), ["sonnet-5"]),
+            ((2, 10, .10), ["sonnet-5-6", "sonnet-5-5"]), ((2, 10, .20), ["sonnet-5"]),
             ((3, 15, .30), ["sonnet-4-6", "sonnet-4-5", "sonnet-4"]),
             ((.10, .50, .01), ["haiku-5-5"]), ((1, 5, .10), ["haiku-4-5"]),
         ]
@@ -1285,6 +1285,86 @@ module['main']()
         self.assertEqual(t["hours"][HOUR]["m"][MODEL][1], 75, "hours still hold every session once")
         self.assertEqual(t["buddy"], {}, "a task session isn't Buddy's own use")
 
+
+
+class LineCountTest(unittest.TestCase):
+    """Claude Code before 2.1.354 counted every log line in /stats; its old totals are scaled down."""
+
+    def setUp(self):
+        self.ct = load_cli()
+
+    def line(self, key, out):
+        return {"type": "assistant", "timestamp": "2026-07-28T10:00:00.000Z", "sessionId": "s1",
+                "message": {"id": key, "model": MODEL, "usage": {"input_tokens": 1_000_000, "output_tokens": out}}}
+
+    def test_every_line_and_every_reply_are_counted_apart(self):
+        hours, lines = {}, {}
+        raw = [json.dumps(self.line("reply-1", n)).encode() for n in (10, 10, 40)]
+        self.ct.scan_log(raw, hours, set(), {}, {}, lines=lines)
+        self.assertEqual(lines["2026-07-28"][MODEL], [3_000_060, 1_000_040])
+        row = next(iter(hours.values()))["m"][MODEL]
+        self.assertEqual(sum(row[:4]), 1_000_040)
+
+    def test_factor_is_measured_and_bounded(self):
+        over = self.ct.line_factor({"d": {"a": [5_000_000, 2_000_000], "b": [90_000_000, 2_000_000], "c": [10, 10]}})
+        self.assertEqual(over("a"), 2.5)
+        self.assertEqual(over("b"), self.ct.LINE_COUNT_MAX)
+        self.assertEqual(over("c"), over("never seen"))
+        self.assertEqual(self.ct.line_factor({})("a"), self.ct.LINE_COUNT_DEFAULT)
+
+    def view(self, days, lines, **src):
+        base = {"days": days, "life": {}}
+        base.update(src)
+        return self.ct.archive_view({"stats": {"x": base}, "prompts": {}, "messages": 0}, {}, lines)
+
+    def tokens(self, view, day):
+        return sum(sum(row[:4]) for row in view["days"][day]["m"].values())
+
+    def test_old_totals_come_down_and_corrected_ones_stay(self):
+        lines = {"2026-08-01": {MODEL: [4_000_000, 2_000_000]}}
+        view = self.view({"2026-07-01": {"t": {MODEL: 1000}, "a": [1, 1, 0]},
+                          "2026-07-02": {"t": {MODEL: 1000}, "a": [1, 1, 0], "c": [MODEL]}}, lines)
+        self.assertAlmostEqual(self.tokens(view, "2026-07-01"), 500, delta=3)
+        self.assertAlmostEqual(self.tokens(view, "2026-07-02"), 1000, delta=3)
+
+    def test_a_day_the_logs_cover_whole_is_left_to_the_logs(self):
+        lines = {"2026-07-28": {MODEL: [4_000_000, 2_000_000]}, "2026-07-29": {MODEL: [100, 50]}}
+        days = {d: {"t": {MODEL: 4_000_000}, "a": [1, 1, 0]} for d in lines}
+        view = self.view(days, lines)
+        self.assertEqual(view["days"]["2026-07-28"]["m"], {})
+        self.assertAlmostEqual(self.tokens(view, "2026-07-29"), 2_000_000, delta=3)
+
+    def test_a_corrected_cache_may_lower_a_total_once_but_pruned_logs_may_not(self):
+        keep = self.ct.keep_total
+        self.assertEqual(keep(None, 10, False, True), (10, True))
+        self.assertEqual(keep(300, 140, False, True), (140, True))   # fixed Claude Code recounted it
+        self.assertEqual(keep(300, 300, False, True), (300, False))  # logs gone: still the old kind
+        self.assertEqual(keep(300, 20, False, True), (300, False))   # far too low: its logs were pruned
+        self.assertEqual(keep(140, 300, True, False), (140, True))   # an older Claude Code can't inflate it again
+        self.assertEqual(keep(140, 160, True, True), (160, True))
+        self.assertEqual(keep(300, 320, False, False), (320, False))
+
+    def test_fixed_cache_is_recognised(self):
+        self.assertFalse(self.ct.counts_replies({"version": 5}))
+        self.assertTrue(self.ct.counts_replies({"version": 6}))
+        self.assertTrue(self.ct.counts_replies({"version": 5, "countedBefore": "2026-12-01"}))
+
+    def test_a_rescan_keeps_the_fuller_count(self):
+        old = {"d1": {MODEL: [30, 10]}, "d2": {MODEL: [30, 10]}}
+        self.assertEqual(self.ct.merge_lines(old, {"d2": {MODEL: [50, 20]}}),
+                         {"d1": {MODEL: [30, 10]}, "d2": {MODEL: [50, 20]}})
+
+    def test_version_two_prices_new_models_without_repeating_the_sonnet_correction(self):
+        def state(done):
+            rows = {"claude-opus-5-6": [1_000_000, 0, 0, 0, 1, 0], "claude-sonnet-5-5": [0, 0, 0, 1_000_000, 1, 0.2]}
+            return {"v": 2, "prices": done, "files": {}, "seen": [], "tally": {"hours": {"1000": {"m": rows, "s": []}}}}
+        s = state(2)
+        self.assertTrue(self.ct.valid_state(s))
+        self.ct.reprice_state(s)
+        rows = s["tally"]["hours"]["1000"]["m"]
+        self.assertEqual(rows["claude-opus-5-6"][5], 4.0)
+        self.assertEqual(rows["claude-sonnet-5-5"][5], 0.2)
+        self.assertEqual(s["prices"], self.ct.PRICE_VERSION)
 
 if __name__ == "__main__":
     unittest.main()

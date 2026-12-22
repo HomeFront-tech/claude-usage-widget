@@ -34,6 +34,10 @@ if not hs.settings.get("claudeBuddy.appLoginSet") then
   hs.autoLaunch(true)
 end
 
+-- keep_running = true: a launchd job opens him again if he stops (keepalive.lua).
+BuddyKeepalive = dofile(DIR .. "/keepalive.lua")
+pcall(BuddyKeepalive.sync, { on = CFG.keep_running == true, id = App.selfId(), app = hs.processInfo.bundlePath, dir = DIR })
+
 -- Keep both global (no `local`): Hammerspoon cleans up local objects.
 ClaudeUsage = dofile(DIR .. "/usage_widget.lua").start()
 ClaudeBuddy = dofile(DIR .. "/buddy.lua").start()

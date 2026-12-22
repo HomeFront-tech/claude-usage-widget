@@ -68,10 +68,11 @@ return function(t, dir)
   t.ok(skipped["broken.json"] and skipped["badrect.json"] and skipped["badcolor.json"] and skipped["wrongid.json"],
     "each skipped file prints a line")
   local groups = K.groups()
-  t.eq(#groups, 7, "seven groups")
+  t.eq(#groups, 8, "eight groups")
   t.eq(groups[1].group .. "|" .. groups[1].label, "classic|Classic & colours", "classic group first")
   t.eq(groups[6].label, "Movies & TV", "screen label")
-  t.eq(groups[7].group, "halloween", "halloween group last")
+  t.eq(groups[7].group, "halloween", "halloween group")
+  t.eq(groups[8].group .. "|" .. groups[8].label, "christmas|Christmas", "christmas group last")
 
   -- pick, wear and the saved choice
   t.eq(K.current().id, "classic", "starts in classic")
@@ -198,6 +199,16 @@ return function(t, dir)
     seen[id] = true
   end
   t.ok(seen.amber and seen.mint, "random reaches the other skins")
+  t.writeJson(repo .. "/elf.json", { id = "elf", name = "Elf", group = "christmas" })
+  local X = Skins.new({ dirs = { repo }, key = key, base = base })
+  X.pick("classic")
+  local function reaches(month, day)
+    for _ = 1, 200 do if X.random({ month = month, day = day }) == "elf" then return true end end
+    return false
+  end
+  t.ok(reaches(12, 1) and reaches(12, 26), "Christmas skins turn up from 1 to 26 December")
+  t.ok(not reaches(12, 27) and not reaches(11, 30) and not reaches(10, 31), "and at no other time")
+  os.remove(repo .. "/elf.json")
   t.ok(not R.isWorn(), "nothing worn at first")
   R.wear("boo")
   t.ok(R.isWorn(), "isWorn after wear")

@@ -45,6 +45,7 @@ function A.configure(ai, dir, health, extra)
   local config = {
     model = model, search = expandedList(AI.search),
     private_paths = expandedList(AI.private_paths), sources = sources,
+    hands_off = type(AI.hands_off) == "table" and AI.hands_off or nil, -- sessions never typed into
     web_search = AI.web_search ~= false,
     health = health == true, -- chat gets the health tools only when config.lua turns health on
     tasks = extra.tasks ~= false, -- chat gets the task tools (tasks.lua) unless config.lua says tasks = false

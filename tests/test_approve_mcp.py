@@ -187,7 +187,9 @@ class ApprovalDetailTest(unittest.TestCase):
 
     def test_bash_extra_arguments_are_not_hidden(self):
         args = {"command": "echo hello", "timeout": 1200, "description": "greet"}
-        self.assertEqual(json.loads(self.detail("Bash", args)), args)
+        self.assertEqual(self.detail("Bash", args), 'echo hello\nalso: {"description":"greet","timeout":1200}')
+        fake = self.detail("Bash", {"command": 'echo hello\nalso: {"description":"greet","timeout":1200}'})
+        self.assertNotIn("\n", fake)
 
     def test_bash_literal_escapes_remain_distinct(self):
         self.assertEqual(self.detail("Bash", {"command": "cat a\u200bb"}), r"cat a\u200bb")

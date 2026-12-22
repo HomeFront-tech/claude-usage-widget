@@ -8,6 +8,7 @@
 -- makes the store with L.new(path, moods).
 
 local L = {}
+local save = dofile((debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or ".") .. "/save.lua")
 
 local FIRST = 120       -- seconds seen before the first look at an app
 local MORE = 3600       -- new seconds before looking again...
@@ -239,10 +240,7 @@ function Store:save()
     for i = MAX_APPS + 1, #keys do self.apps[keys[i]], self.titles[keys[i]] = nil, nil end
   end
   mkdirs(self.path:match("^(.*)/[^/]*$") or ".")
-  local f = io.open(self.path, "w")
-  if not f then return false end
-  f:write(hs.json.encode({ apps = self.apps, asks = self.asks }))
-  f:close()
+  if not save(self.path, hs.json.encode({ apps = self.apps, asks = self.asks })) then return false end
   self.dirty = false
   return true
 end
@@ -252,6 +250,7 @@ function Store:wipe()
   self:_reset()
   self.gen = self.gen + 1
   os.remove(self.path)
+  os.remove(self.path .. ".tmp")
 end
 
 -- moods: key -> one-line meaning (see L.moodList).

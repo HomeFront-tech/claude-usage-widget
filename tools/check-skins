@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-GROUPS = ["classic", "outfits", "memes", "heroes", "games", "screen", "halloween"]
+GROUPS = ["classic", "outfits", "memes", "heroes", "games", "screen", "halloween", "christmas"]
 BASE_COLORS = {"body", "shade", "shine", "eye", "white", "grey", "dark", "red", "yellow",
                "gold", "brown", "blue", "pink"}
 LAYERS = ["behind", "legs", "body", "face", "hand", "top"]

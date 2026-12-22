@@ -40,7 +40,7 @@ local function install(dir)
 end
 
 local function features(dir, cfg)
-  local ai = type(cfg.ai) == "table" and cfg.ai or nil
+  local ai = type(cfg.ai) == "table" and not cfg.ai.off and cfg.ai or nil
   return table.concat({
     "setup done: " .. (hs.fs.attributes(dir .. "/config.lua") and "yes" or "no"),
     "brain: " .. (ai and (ai.model or "on") or "off"),

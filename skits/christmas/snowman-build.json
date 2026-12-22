@@ -1,0 +1,25 @@
+{
+  "id": "snowman-build",
+  "name": "Snowman, assembled",
+  "group": "snow",
+  "weight": 3,
+  "length": 11,
+  "sprites": {
+    "snowman": {"pixel": 3, "colors": {"w": "#ffffff", "s": "#c4d4ea", "k": "#2a2a33", "e": "#1a1414", "o": "#f59a23", "r": "#d9353b", "t": "#7a4f30", "y": "#7a4f30"}, "anims": {"one": {"frames": [["...........", "...........", "...........", "...........", "...........", "...........", "...........", "...........", "...........", "...........", "...........", "..wwwwwww..", ".wwwwwwwww.", "wwwwwwwwwws", "wwwwwwwwwss", ".wwwwwwwss.", "..wwwwsss.."]]}, "two": {"frames": [["...........", "...........", "...........", "...........", "...........", "...........", "...........", "..wwwwwww..", ".wwwwkwwww.", "tywwwkwwwst", "t.wwwkwwws.", "..wwwwwww..", ".wwwwwwwww.", "wwwwwwwwwws", "wwwwwwwwwss", ".wwwwwwwss.", "..wwwwsss.."]]}, "three": {"frames": [["...kkkkk...", "...kkkkk...", "..kkkkkkk..", "...wwwww...", "..wwewewws.", "..wwwooww..", "..rrrrrrr..", "..wwwwwww..", ".wwwwkwwww.", "tywwwkwwwst", "t.wwwkwwws.", "..wwwwwww..", ".wwwwwwwww.", "wwwwwwwwwws", "wwwwwwwwwss", ".wwwwwwwss.", "..wwwwsss.."]]}}}
+  },
+  "actors": [
+    {"sprite": "snowman", "layer": "behind", "keys": [{"t": 0, "x": 178, "y": 158, "anim": "one"}, {"t": 2.4, "anim": "two"}, {"t": 4.4, "anim": "three"}, {"t": 11, "x": 178, "y": 158}]},
+    {"sprite": "puff", "layer": "front", "keys": [{"t": 0, "x": 178, "y": 158, "anim": "poof"}, {"t": 0.6, "x": 178, "y": 158}]},
+    {"sprite": "puff", "layer": "front", "keys": [{"t": 2.2, "x": 178, "y": 140, "anim": "poof"}, {"t": 2.8, "x": 178, "y": 140}]},
+    {"sprite": "puff", "layer": "front", "keys": [{"t": 4.2, "x": 178, "y": 128, "anim": "poof"}, {"t": 4.8, "x": 178, "y": 128}]}
+  ],
+  "buddy": [
+    {"t": 0.6, "look": [178, 135], "for": 4.6},
+    {"t": 0.8, "say": ["Step one: a big ball."]},
+    {"t": 2.8, "say": ["Step two: a smaller one.", "Buttons. Very important."]},
+    {"t": 5, "say": ["Step three: perfection!", "He's gorgeous."]},
+    {"t": 5.2, "action": "joy", "for": 1.4},
+    {"t": 7.6, "action": "wave", "for": 1.4},
+    {"t": 8, "say": ["Hello, Sir Frost.", "Please don't melt."]}
+  ]
+}

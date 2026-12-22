@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Buddy skits</title>
-<!-- Local preview of skits/*.json. tools/skits-gallery serves the three linked folders. -->
+<!-- Local preview of skits/*.json (or, with ?season=christmas, skits/christmas/*.json).
+     tools/skits-gallery serves the three linked folders. -->
 <style>
   :root { --bg: #17181d; --card: #23252d; --ink: #ecedf1; --dim: #aeb1bd; --line: #393c49;
     --accent: #eb9d66; --new: #7cda9a; --bad: #ec6d71; }
@@ -51,8 +52,11 @@
 <script>
 (() => {
   const W = 200, H = 170, S = 5, BODY_TOP = 98, GROUND = 158, FPS = 12;
-  const GROUPS = [["bats", "Bats"], ["spider", "Spider"], ["visitors", "Visitors"], ["movies", "Movie night"]];
-  const ANCHORS = ["top", "head", "face", "hand", "feet", "web", "spider"];
+  const XMAS = new URLSearchParams(location.search).get("season") === "christmas";
+  const FOLDER = XMAS ? "../skits/christmas/" : "../skits/";
+  const GROUPS = [["bats", "Bats"], ["spider", "Spider"], ["visitors", "Visitors"], ["movies", "Movie night"],
+    ["pole", "North Pole"], ["snow", "Snow"], ["cosy", "Cosy"]];
+  const ANCHORS = ["top", "head", "face", "hand", "feet", "web", "spider", "tree"];
   const BASE = { body: "#d97857", shade: "#b35c42", shine: "#f09e80", eye: "#1a1414",
     white: "#f7f7f7", grey: "#9499a3", dark: "#33363d", red: "#db3838", yellow: "#fce08c",
     gold: "#fac740", brown: "#7a4f30", blue: "#73bff9", pink: "#f76b94" };
@@ -244,7 +248,7 @@
   function anchors(ox, oy, cx, t, hatRows) {
     return { top: { x: cx, y: oy - hatRows * S }, head: { x: cx, y: oy }, face: { x: cx, y: oy + 5 * S },
       hand: { x: ox + 17 * S, y: oy + 4 * S }, feet: { x: cx, y: GROUND }, web: { x: AX, y: AY },
-      spider: { x: AX, y: spiderY(t)[0] + 12 } };
+      spider: { x: AX, y: spiderY(t)[0] + 12 }, tree: { x: 23, y: GROUND - 60 } };
   }
   function keyPos(keys, index, a) {
     for (let i = index; i >= 0; i--) {
@@ -364,7 +368,30 @@
     px(16, 7, 1, 1, BASE.eye); px(18, 7, 1, 1, BASE.eye); px(16, 8, 3, 1, BASE.eye); px(17, 8, 1, 1, "#f59a23");
   }
 
-  // The base body and witch top use the same grid and layer order as skins.html.
+  // A still sketch of christmas.lua's world (the real one twinkles and snows).
+  function winter(ctx, t) {
+    const bulbs = ["#ff5a52", "#ffd257", "#62d67a", "#5cb8ff", "#ff8fc4"], swag = 200 / 3;
+    const wire = x => 3 + 11 * Math.sin(Math.PI * (x % swag) / swag);
+    ctx.strokeStyle = "#1f4a32"; ctx.lineWidth = 1.6; ctx.beginPath();
+    for (let x = 0; x <= W; x += 4) ctx.lineTo(x, wire(x));
+    ctx.stroke();
+    for (let x = 7, i = 0; x <= W - 5; x += 15, i++) {
+      ctx.globalAlpha = i % 3 === Math.floor(t / 0.8) % 3 ? 0.55 : 1;
+      ctx.fillStyle = bulbs[i % bulbs.length];
+      ctx.beginPath(); ctx.ellipse(x + 0.5, wire(x) + 7, 3.5, 5, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1; ctx.fillStyle = "#ffffff";
+    for (let i = 0; i < 18; i++) ctx.fillRect((i * 79 + 13) % W, (i * 47 + Math.floor(t * 3) * (i % 2 + 1)) % GROUND, 2, 2);
+    for (const [name, x] of [["tree", 0], ["gifts", 30], ["stocking", 176]]) {
+      const sprite = library[name]; if (!sprite) continue;
+      const anim = sprite.anims[sprite.default], frame = anim.frames[Math.floor(t * anim.fps) % anim.frames.length];
+      const y = name === "stocking" ? 17 : GROUND - frame.h * sprite.pixel;
+      spriteDraw(ctx, { frame, pixel: sprite.pixel, x, y });
+    }
+    ctx.fillStyle = "#f4f8ff"; ctx.fillRect(8, GROUND - 1, W - 16, 4);
+  }
+
+  // The base body and witch (or santa) top use the same grid and layer order as skins.html.
   function buddy(ctx, t, ox, oy, action, look, bubble, pail, prop) {
     const K = BASE, f = Math.floor(t * 6), cx = ox + 7 * S;
     const px = (c, r, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(ox + c * S, oy + r * S, w * S, h * S); };
@@ -432,12 +459,12 @@
     const ox = 65 + round(offset) + bx, oy = BODY_TOP + by, cx = ox + 7 * S;
     const topRows = witch?.top?.reduce((n, r) => Math.max(n, -r[1]), 0) || 8;
     const a = anchors(ox, oy, cx, elapsed, topRows);
-    web(ctx);
-    if (state.spider) restSpider(ctx, elapsed);
+    if (XMAS) winter(ctx, elapsed);
+    else { web(ctx); if (state.spider) restSpider(ctx, elapsed); }
     if (active) for (const actor of P.actors) if (actor.layer === "behind") spriteDraw(ctx, sample(actor, t, a));
     let look = null;
     if (state.look) look = Array.isArray(state.look.look) ? { x: state.look.look[0], y: state.look.look[1] } : a[state.look.look];
-    buddy(ctx, t, ox, oy, act, look, state.bubble, state.pail, state.prop);
+    buddy(ctx, t, ox, oy, act, look, state.bubble, state.pail && !XMAS, state.prop);
     if (active) for (const actor of P.actors) if (actor.layer === "front") spriteDraw(ctx, sample(actor, t, a));
     if (active) for (const e of state.bursts) burst(entry, e, a);
     entry.particles = entry.particles.filter(p => t - p.born < p.life);
@@ -503,18 +530,18 @@
   async function scan() {
     let files;
     try {
-      const listing = await read("../skits/");
+      const listing = await read(FOLDER);
       files = [...new Set([...listing.matchAll(/href="([^"?#/]+\.json)"/g)].map(m => decodeURIComponent(m[1])))].filter(f => f !== "sprites.json");
-      document.getElementById("live").textContent = "watching skits/";
+      document.getElementById("live").textContent = "watching " + FOLDER.slice(3);
     } catch (e) {
       files = [];
-      document.getElementById("live").textContent = "waiting for skits/";
+      document.getElementById("live").textContent = "waiting for " + FOLDER.slice(3);
     }
     let shared = {}, skin = null, sharedText = "", skinText = "";
     const libraryErrors = [];
-    try { sharedText = await read("../skits/sprites.json"); shared = JSON.parse(sharedText); }
+    try { sharedText = await read(FOLDER + "sprites.json"); shared = JSON.parse(sharedText); }
     catch (e) { if (sharedText) libraryErrors.push("JSON: " + e.message); }
-    try { skinText = await read("../skins/witch.json"); skin = JSON.parse(skinText); }
+    try { skinText = await read(XMAS ? "../skins/santa.json" : "../skins/witch.json"); skin = JSON.parse(skinText); }
     catch (_) { /* The skin may still be arriving. */ }
     const compiled = compileSprites(shared, "sprites.json", libraryErrors);
     const stamp = sharedText + "\u0000" + skinText;
@@ -524,7 +551,7 @@
     const allFiles = new Set(files);
     if (only) files = files.filter(f => only.includes(f.replace(/\.json$/, "")));
     const sources = await Promise.all(files.map(async file => {
-      try { return [file, await read("../skits/" + encodeURIComponent(file))]; }
+      try { return [file, await read(FOLDER + encodeURIComponent(file))]; }
       catch (e) { return [file, null, e.message]; }
     }));
     const names = new Set(files);

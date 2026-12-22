@@ -68,6 +68,8 @@ return {
 
   -- The Halloween theme turns itself on October 24–31. true keeps it on all year, false keeps it off.
   -- halloween = true,
+  -- Christmas theme: on by itself Dec 1–26; true or false forces it.
+  -- christmas = true,
 
   -- Minutes without keyboard or mouse before it naps (0 = never).
   sleep_after = 10,
@@ -76,6 +78,8 @@ return {
   -- chat and jobs, Sonnet helpers for research) or one alias for all work:
   -- "haiku", "sonnet", "opus", "fable". Leave `ai` out for plain rules, or remove
   -- `engine` and use model = "gemma3:4b" for local Ollama (ollama pull gemma3:4b).
+  -- "Plain rules" in the menu or setup keeps this table (your private folders and words
+  -- stay) and adds off = true; picking a brain again takes it out.
   ai = {
     engine = "claude",
     model = "auto",
@@ -86,6 +90,7 @@ return {
     notes_limit = 1400,                -- total characters Buddy may keep in editable notes
     -- search = { "/usr/bin/mdfind", "-name" }, -- optional file search command
     -- private_paths = { "~/Private" }, -- extra folders Buddy may never read
+    -- hands_off = { "deploy" }, -- Claude Code sessions with this in their name are never typed into
     sources = {
       date = { cmd = { "/bin/date" }, about = "Current date and time" },
     },
@@ -117,6 +122,15 @@ return {
   -- ~/Library/Application Support/claude-usage-widget/notices-new.jsonl. Buddy puts it in
   -- the chat, the speech bubble and on Telegram. Off unless set.
   -- notices = true,
+
+  -- Open Buddy again by himself within five minutes if the app stops (a crash, or another
+  -- program quit it), so the plan-limit history has no holes. Quit in his own menu still
+  -- keeps him shut. Adds one small launchd job; needs Claude Buddy.app. Off unless set.
+  -- keep_running = true,
+
+  -- The usage window loads in the background a few seconds after start, so it opens at once.
+  -- false saves its memory and loads it on the first click instead.
+  -- chart_ready = false,
 
   -- Ask Buddy in chat to make standing jobs. After four hours away, a sit-down job
   -- runs when you return after 5 AM; daily jobs run at their set time while you're here.
@@ -169,18 +183,18 @@ return {
   -- opens a Claude Code session for it in a new Terminal window, with Remote Control on, and
   -- passes its updates on. With tmux (brew install tmux) you can answer it through the
   -- buddy too. On by default; tasks = false turns it off. Optional: the sessions' model
-  -- (Sonnet 5.5 when left out, false for your Claude Code default) and effort (low, medium,
+  -- (Sonnet 5.6 when left out, false for your Claude Code default) and effort (low, medium,
   -- high, xhigh or max; left out, your Claude Code default). Ask for others when you hand
   -- over a job, like "start a Fable 5.2 session at medium effort" or "use Opus 4.7". When you
   -- neither set nor name a model, Sonnet reads the job and picks Sonnet, Opus or Fable for it (one quick
   -- call on your plan); route = false skips that and always uses the default model.
-  -- tasks = { model = "claude-sonnet-5-5", effort = "high", route = false },
+  -- tasks = { model = "claude-sonnet-5-6", effort = "high", route = false },
 
   -- Reach ANY running Claude Code session, not only the ones the buddy started: it can list
   -- them, read the end of their transcripts (in ~/.claude) to summarise, and, after your yes
   -- every time, type a message into one (tmux or Terminal.app only; macOS asks once to let
   -- Hammerspoon control Terminal). Messages start with a "relayed by Buddy" line. Sessions in
-  -- ai.private_paths folders are hidden. Off unless you set it; needs tasks left on.
+  -- ai.private_paths folders are hidden; ones named in ai.hands_off are only read. Off unless you set it; needs tasks left on.
   -- sessions = true,
 
   -- false turns off the built-in Mac events (wake, USB, headphones, screenshots,

@@ -79,35 +79,59 @@ local function rowMood(cfg, id, default, name)
 end
 W.rowMood = rowMood
 
--- Running apps plus everything in /Applications and ~/Applications, most-used first.
-local function scanApps(builtinMood, cfg)
+-- Running apps plus everything in /Applications and ~/Applications, drawn by macOS in a
+-- process of its own: rendering every icon in Hammerspoon froze the window and the buddy.
+-- One line per app, tab between its fields (cheaper to read back than JSON).
+local SCAN = [==[
+ObjC.import('AppKit');
+function run(argv) {
+  const ws = $.NSWorkspace.sharedWorkspace, fm = $.NSFileManager.defaultManager, seen = {}, ids = {}, lines = [];
+  function add(path, running) {
+    if (!path || seen[path]) return;
+    seen[path] = true;
+    const bundle = $.NSBundle.bundleWithPath(path);
+    if (bundle.isNil()) return;
+    const get = (key) => { const v = bundle.objectForInfoDictionaryKey(key);
+      return v.isNil() ? '' : String(ObjC.unwrap(v)).replace(/[\t\r\n]/g, ' '); };
+    const id = get('CFBundleIdentifier');
+    if (!id || ids[id]) return;
+    ids[id] = true;
+    const small = $.NSImage.alloc.initWithSize($.NSMakeSize(32, 32));
+    small.lockFocus;
+    ws.iconForFile(path).drawInRect($.NSMakeRect(0, 0, 32, 32));
+    small.unlockFocus;
+    const png = $.NSBitmapImageRep.imageRepWithData(small.TIFFRepresentation)
+      .representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());
+    const name = get('CFBundleDisplayName') || get('CFBundleName') || path.replace(/^.*\/|\.app$/g, '');
+    lines.push([id, name, running ? 1 : 0, 'data:image/png;base64,' + png.base64EncodedStringWithOptions(0).js].join('\t'));
+  }
+  const apps = ws.runningApplications;
+  for (let i = 0; i < apps.count; i++) {
+    const app = apps.objectAtIndex(i);
+    if (app.activationPolicy == 0 && !app.bundleURL.isNil()) add(app.bundleURL.path.js, true);
+  }
+  for (const dir of ['/Applications', $.NSHomeDirectory().js + '/Applications']) {
+    const names = fm.contentsOfDirectoryAtPathError(dir, null);
+    if (names.isNil()) continue;
+    for (const f of ObjC.deepUnwrap(names)) if (f.endsWith('.app')) add(dir + '/' + f, false);
+  }
+  $(lines.join('\n')).writeToFileAtomicallyEncodingError(argv[0], true, $.NSUTF8StringEncoding, null);
+}
+]==]
+
+-- The wizard's app rows from the scan's lines, most-used first.
+local function appRows(text, builtinMood, cfg)
   local used = hs.settings.get("claudeBuddy.appSeconds") or {}
-  local seen, list = {}, {}
-  local function add(path, running)
-    if not path or seen[path] then return end
-    seen[path] = true
-    local info = hs.application.infoForBundlePath(path)
-    local id = info and info.CFBundleIdentifier
-    if not id or seen[id] then return end
-    seen[id] = true
-    local name = info.CFBundleDisplayName or info.CFBundleName or path:match("([^/]+)%.app$")
-    local default = builtinMood(id, name)
-    local icon = hs.image.iconForFile(path)
-    local mood, picked = rowMood(cfg, id, default, name)
-    list[#list + 1] = {
-      id = id, name = name, default = default, mood = mood, picked = picked or nil,
-      running = running, minutes = math.floor((used[id] or 0) / 60),
-      icon = icon and icon:setSize({ w = 32, h = 32 }):encodeAsURLString() or "",
-    }
-  end
-  for _, app in ipairs(hs.application.runningApplications()) do
-    if app:kind() == 1 then add(app:path(), true) end
-  end
-  for _, dir in ipairs({ "/Applications", os.getenv("HOME") .. "/Applications" }) do
-    if hs.fs.attributes(dir) then
-      for f in hs.fs.dir(dir) do
-        if f:match("%.app$") then add(dir .. "/" .. f, false) end
-      end
+  local list = {}
+  for line in text:gmatch("[^\n]+") do
+    local id, name, running, icon = line:match("^([^\t]+)\t([^\t]*)\t([01])\t([^\t]*)$")
+    if id then
+      local default = builtinMood(id, name)
+      local mood, picked = rowMood(cfg, id, default, name)
+      list[#list + 1] = {
+        id = id, name = name, default = default, mood = mood, picked = picked or nil,
+        running = running == "1", minutes = math.floor((used[id] or 0) / 60), icon = icon,
+      }
     end
   end
   table.sort(list, function(a, b)
@@ -116,6 +140,23 @@ local function scanApps(builtinMood, cfg)
     return a.name:lower() < b.name:lower()
   end)
   return list
+end
+
+-- Look the apps up without holding anything; done(rows) once (empty if it didn't work).
+local function scanApps(builtinMood, cfg, done)
+  local out = (os.getenv("TMPDIR") or "/tmp/"):gsub("/$", "") .. "/buddy-apps-" .. hs.host.uuid()
+  local over = false
+  local function finish()
+    if over then return end
+    over = true
+    local f = io.open(out)
+    local text = f and f:read("a") or ""
+    if f then f:close() end
+    os.remove(out)
+    done(appRows(text, builtinMood, cfg))
+  end
+  W.scanTask = hs.task.new("/usr/bin/osascript", finish, { "-l", "JavaScript", "-e", SCAN, out })
+  if not (W.scanTask and W.scanTask:start()) then finish() end
 end
 
 local function python()
@@ -212,13 +253,18 @@ end
 
 -- The `ai` table for a brain choice: "auto", "haiku", "sonnet", "opus" or "fable" (Claude,
 -- that model), "ollama" or true (a model on this Mac), false for plain rules. The legacy
--- "claude" keeps the old Claude model, else "haiku". Other ai keys are kept.
+-- "claude" keeps the old Claude model, else "haiku". Other ai keys are kept. Plain rules
+-- only marks the table off: your private folders and words, sources and dictation switch
+-- stay for when the brain comes back.
 local CLAUDE_MODELS = { auto = true, haiku = true, sonnet = true, opus = true, fable = true }
 local function brainConfig(old, choice)
-  if not (CLAUDE_MODELS[choice] or choice == "claude" or choice == "ollama" or choice == true) then return nil end
+  local on = CLAUDE_MODELS[choice] or choice == "claude" or choice == "ollama" or choice == true
+  if not on and type(old) ~= "table" then return nil end
   old = type(old) == "table" and old or {}
   local ai = {}
   for k, v in pairs(old) do ai[k] = v end
+  if not on then ai.off = true; return ai end
+  ai.off = nil
   if choice == "ollama" or choice == true then
     ai.engine = nil
     ai.model = (old.engine == nil or old.engine == "ollama") and old.model or "gemma3:4b"
@@ -353,7 +399,7 @@ local function save(dir, cfg, b)
   local price = tonumber(b.planPrice)
   new.plan_price = price and price > 0 and price or nil
   new.ai = brainConfig(cfg.ai, b.brain)
-  local auto = b.autoReactions == true and new.ai ~= nil -- Auto needs a brain
+  local auto = b.autoReactions == true and new.ai ~= nil and not new.ai.off -- Auto needs a brain
   new.auto_reactions = auto and true or nil
   new.watch = b.watch ~= false
   if b.usage ~= nil then new.usage = W.usageConfig(cfg.usage, b.usage) end
@@ -525,7 +571,7 @@ function W.initial(cfg)
     if r[2] == "proud" then proud[#proud + 1] = r[1] elseif r[2] == "reading" then reading[#reading + 1] = r[1] end
   end
   local brain = false
-  if type(cfg.ai) == "table" then
+  if type(cfg.ai) == "table" and not cfg.ai.off then
     if cfg.ai.engine == "claude" then
       brain = CLAUDE_MODELS[cfg.ai.model] and cfg.ai.model or "haiku"
     else
@@ -610,7 +656,8 @@ function W.open(opts)
   local moods = {}
   for _, m in ipairs(MOOD_LABELS) do moods[#moods + 1] = { key = m[1], label = m[2] } end
   local init = W.initial(cfg)
-  init.moods, init.apps, init.firstRun = moods, scanApps(opts.builtinMood, cfg), opts.firstRun and true or false
+  init.moods, init.firstRun = moods, opts.firstRun and true or false
+  init.apps, init.scanning = {}, true -- filled in once the page is up (scanApps)
   init.voice, init.engines = Voice.settings(), Speech.engines()
   init.voices = {} -- filled in the background once the page is up (W.loadVoices)
   init.voiceTrouble, init.canSetup = W.voiceTrouble(), opts.voiceSetup ~= nil
@@ -619,7 +666,7 @@ function W.open(opts)
   fh:close()
   html = dofile(opts.dir .. "/theme.lua").inline(html, opts.dir)
   html = html:gsub("/%*__INIT__%*/null", function()
-    return (hs.json.encode(init):gsub("</", "<\\/"))
+    return (hs.json.encode(init):gsub("<", "\\u003c"))
   end)
 
   local uc = hs.webview.usercontent.new("buddy")
@@ -806,6 +853,11 @@ function W.open(opts)
     :show()
   W.wv:bringToFront(true)
   hs.focus()
+  W.scanSerial = (W.scanSerial or 0) + 1
+  local serial = W.scanSerial
+  scanApps(opts.builtinMood, cfg, function(apps)
+    if serial == W.scanSerial then js("window.setApps", apps) end -- not an earlier window's
+  end)
   W.loadVoices(init.engines, function(choices)
     init.voices = choices
     js("window.setVoices", choices)

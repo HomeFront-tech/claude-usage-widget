@@ -126,7 +126,7 @@ class BuddyOpusTest(unittest.TestCase):
         self.assertEqual(argv[i + 1], "")
         for flag in ("--strict-mcp-config", "--no-session-persistence", "-p"):
             self.assertIn(flag, argv)
-        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-5")
+        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-6")
         self.assertEqual(argv[argv.index("--permission-prompt-tool") + 1], "mcp__buddy__approve")
         self.assertEqual(argv[argv.index("--allowedTools") + 1], "Read,Grep,Glob,WebSearch")
         self.assertNotIn("--bare", argv)

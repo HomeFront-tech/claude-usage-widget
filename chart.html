@@ -10,38 +10,57 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
-    background: var(--bg); color: var(--ink); overflow: hidden;
+    background: var(--page) no-repeat, var(--bg); color: var(--ink); overflow: hidden;
     font: var(--text-body)/1.5 var(--font);
     font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
     user-select: none; -webkit-user-select: none;
   }
   main { display: flex; flex-direction: column; height: 100vh; overflow: auto; padding-top: 32px; } /* room for the window's title bar */
   .top { display: flex; align-items: center; gap: 8px; padding: 0 16px 8px; flex-wrap: wrap; }
-  .ticker { font-weight: 700; letter-spacing: .08em; font-size: var(--text-small); background: var(--accent-soft); color: var(--accent-hi); padding: 6px 8px; border-radius: var(--radius-control); }
-  .tabs { display: flex; flex-wrap: wrap; max-width: 100%; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .ticker { display: inline-flex; align-items: center; gap: 9px; margin-right: 6px; font: 700 22px/1.2 var(--font-display); letter-spacing: -.01em; }
+  .ticker svg { width: 30px; height: 26px; filter: drop-shadow(0 2px 5px rgba(217, 89, 38, .45)); }
+  /* Plan limits at a glance, on every view; a click opens that limit's chart. */
+  .gauges { display: flex; gap: 8px; padding: 2px 16px 0; flex: none; }
+  .gauges button { flex: 1 1 0; min-width: 0; font: inherit; text-align: left; color: var(--ink); cursor: pointer; padding: 8px 12px 9px;
+    background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--radius-card); }
+  .gauges button:hover { border-color: var(--accent); }
+  .gauges .line { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+  .gauges .line span { overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 600; }
+  .gauges .line b { margin-left: auto; font-size: 17px; font-weight: 700; }
+  .gauges .line small { color: var(--dim); font-size: 11px; }
+  .gauges .track { position: relative; display: block; height: 8px; margin-top: 6px; border-radius: 4px; background: rgba(0, 0, 0, .38); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .5); }
+  .gauges .fill { position: absolute; inset: 0 auto 0 0; min-width: 8px; border-radius: 4px; background: linear-gradient(90deg, #6f9f7a, #a9cf9f); }
+  .gauges .warn .fill { background: linear-gradient(90deg, #cf8a2e, #f0c06a); }
+  .gauges .hot .fill { background: linear-gradient(90deg, #c94a3c, #f28a76); }
+  .gauges .clock { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
+  .tabs { display: flex; flex-wrap: wrap; max-width: 100%; gap: 2px; background: var(--glass); border: 1px solid var(--glass-line); border-radius: 10px; padding: 2px; }
   .tabs button { font: inherit; font-weight: 600; font-size: 12px; color: var(--muted); background: none; border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer; }
   .tabs button:hover { background: var(--raised); color: var(--ink); }
   .tabs button:active { background: var(--line); }
-  .tabs button.on { background: var(--raised); color: var(--ink); box-shadow: var(--shadow-small); }
+  .tabs button.on { background: var(--gold); color: var(--accent-ink); box-shadow: var(--shadow-small), inset 0 1px 0 rgba(255, 255, 255, .35); }
   .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .tabs.view button { font-size: 12.5px; }
   .spacer { flex: 1; }
   .quote { display: flex; align-items: baseline; gap: 12px; padding: 4px 16px 0; flex-wrap: wrap; }
-  .price { font-size: 32px; font-weight: 650; letter-spacing: -.02em; }
-  .price small { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 6px; letter-spacing: 0; }
+  .price { font: 700 38px/1.15 var(--font-display); letter-spacing: -.02em; font-variant-numeric: lining-nums tabular-nums; }
+  .price small { font-family: var(--font); font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 6px; letter-spacing: 0; }
   .chg { font-size: 15px; font-weight: 650; }
   .chg.up { color: var(--up); } .chg.down { color: var(--down); } .chg.flat, .chg.plain { color: var(--muted); }
   .freshness { font-size: 12px; color: var(--muted); background: var(--panel); border-radius: 4px; padding: 2px 6px; }
   .since { color: var(--muted); font-size: 12px; }
-  .stats { display: flex; gap: 12px 24px; padding: 12px 16px 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  .stats { display: flex; gap: 8px 24px; padding: 8px 16px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--glass-line); }
   .stat span { display: block; color: var(--muted); font-size: var(--text-small); text-transform: uppercase; letter-spacing: .06em; }
   .stat b { font-size: 13px; font-weight: 600; }
   .stat b.warn { color: var(--down); }
   .totals { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 16px 0; flex: none; }
   .totals button { flex: 1 1 120px; min-width: 0; text-align: left; border: 1px solid var(--line); } /* five across down to a 760px window */
   .totals button > span, .totals button > b, .totals button > small { display: block; }
-  .totals button { height: 90px; }
-  .totals button b { height: 36px; }
+  .tabs.totals { background: none; border: 0; padding: 0; }
+  .totals button { height: 78px; background: var(--glass); border-radius: var(--radius-card); padding: 7px 12px; }
+  .totals button > b { font-size: 16px; color: var(--ink); }
+  .totals button.on, .totals button.on b small { color: var(--ink); }
+  .totals button.on { background: linear-gradient(180deg, rgba(217, 89, 38, .42), rgba(217, 89, 38, .16)); box-shadow: 0 4px 14px rgba(217, 89, 38, .18); }
+  .totals button b { height: 32px; line-height: 1.25; }
   .totals button b small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
   .stat .before { color: var(--muted); font-weight: 400; }
   .totals button small { font-size: 11px; font-weight: 400; }
@@ -69,9 +88,9 @@
   .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; color: var(--muted); padding: 24px; pointer-events: none; }
   .empty { max-width: 540px; margin: auto; line-height: 1.6; }
   .empty strong { color: var(--ink); font-size: 15px; }
-  .table { max-height: 184px; flex: none; overflow: auto; border-top: 1px solid var(--line); padding: 0 16px 8px; background: var(--panel); }
+  .table { max-height: 184px; flex: none; overflow: auto; border-top: 1px solid var(--line); padding: 0 16px 8px; background: rgba(0, 0, 0, .22); }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th { text-align: right; color: var(--muted); font-weight: 600; font-size: var(--text-small); text-transform: uppercase; letter-spacing: .05em; padding: 8px; position: sticky; top: 0; background: var(--panel); z-index: 1; white-space: nowrap; }
+  th { text-align: right; color: var(--muted); font-weight: 600; font-size: var(--text-small); text-transform: uppercase; letter-spacing: .05em; padding: 8px; position: sticky; top: 0; background: #1f1b18; z-index: 1; white-space: nowrap; }
   td { text-align: right; padding: 6px 8px; white-space: nowrap; border-top: 1px solid var(--line); }
   th:first-child, td:first-child { text-align: left; padding-left: 0; }
   td:first-child { font-weight: 600; }
@@ -92,13 +111,14 @@
 <body>
 <main>
   <div class="top">
-    <span class="ticker">CLAUDE</span>
+    <span class="ticker"><svg viewBox="0 0 16 14" shape-rendering="crispEdges" aria-hidden="true"><path fill="#d97757" d="M1 0h14v10H1zM0 4h1v3H0zM15 4h1v3h-1zM3 10h2v3H3zM6 10h1v3H6zM9 10h1v3H9zM11 10h2v3h-2z"/><path fill="#f0a184" d="M1 0h14v1H1z"/><path fill="#b85a3c" d="M1 9h14v1H1z"/><path fill="#1a1310" d="M4 3h2v3H4zM10 3h2v3h-2z"/></svg>Claude usage</span>
     <div class="tabs view" id="views" role="tablist" aria-label="View"></div>
     <div class="tabs" id="sub" role="tablist"></div>
     <div class="tabs" id="cacheControl" hidden><button id="cacheReads" aria-pressed="false">Cache reads: shown</button></div>
     <span class="spacer"></span>
     <div class="tabs" id="ranges" role="tablist" aria-label="Time range"></div>
   </div>
+  <div class="gauges" id="gauges" role="group" aria-label="Plan limits now" hidden></div>
   <div class="tabs totals" id="totals" role="group" aria-label="Token totals by window"></div>
   <div class="quote">
     <span class="price" id="price">–</span>
@@ -118,8 +138,18 @@
   <footer><span id="foot"></span><span class="spacer"></span><span id="footR"></span></footer>
 </main>
 
+<!-- Data blocks, filled in by chart.lua as plain text and parsed below. -->
+<script type="application/json" id="tokensData">/*__TOKENS__*/</script>
+<script type="text/plain" id="pointsData">/*__POINTS__*/</script>
 <script>
 const INIT = /*__INIT__*/null || { points: [], current: {}, tokens: {}, demo: true };
+const dataText = (id) => { const el = document.getElementById(id); return (el && el.textContent) || ""; };
+const parseOr = (text, d) => { try { return JSON.parse(text); } catch (e) { return d; } };
+if (!INIT.tokens) INIT.tokens = parseOr(dataText("tokensData"), {});
+if (!INIT.points) { // one JSON object per line: all at once, or line by line past a half-written one
+  const lines = dataText("pointsData").split("\n").filter(l => /^\s*\{.*\}\s*$/.test(l));
+  INIT.points = parseOr("[" + lines.join(",") + "]", null) || lines.map(l => parseOr(l, null)).filter(Boolean);
+}
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const obj = (v) => (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
@@ -260,14 +290,31 @@ function modelName(id) {
   if (!m) return id.replace(/^claude-/, "");
   return m[1][0].toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] ? "." + m[3] : "");
 }
-// Colour follows the model, not its rank in the current range: slots are handed out by
-// all-time token totals, top five get a hue, the rest share "Other".
+// Colour follows the model, not its rank: each family has its hue and an older version a deeper
+// shade of it. The three newest versions of each family are named, the rest share "Other". They
+// stack in family order, newest first, which is the order the hues were checked in.
+const FAMILIES = ["opus", "fable", "sonnet", "haiku", "mythos"], NAMED = 9;
+const modelParts = (id) => { const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id); return m && FAMILIES.includes(m[1]) ? { family: m[1], v: +m[2] * 100 + +(m[3] || 0) } : null; };
 function modelSlots(list = allHours()) {
   const tot = {};
   for (const h of list) for (const [id, v] of Object.entries(h.m)) tot[id] = (tot[id] || 0) + v[0] + v[1] + v[2] + v[3];
   const order = Object.keys(tot).sort((a, b) => tot[b] - tot[a]);
-  const map = {};
-  order.forEach((id, i) => { map[id] = i < SLOTS.length ? { key: id, name: modelName(id), slot: SLOTS[i] } : { key: "_other", name: "Other", slot: "--other" }; });
+  const map = {}, named = [], spare = [...SLOTS];
+  // the three newest versions of a family have a shade, so a model released today isn't "Other"
+  const newest = {};
+  for (const id of order) { const p = modelParts(id); if (p) (newest[p.family] = newest[p.family] || new Set()).add(p.v); }
+  for (const f in newest) newest[f] = [...newest[f]].sort((a, b) => b - a).slice(0, 3);
+  for (const id of order) {
+    const p = modelParts(id);
+    if (p ? newest[p.family].includes(p.v) : named.length < NAMED && spare.length) named.push({ id, p, slot: p ? null : spare.shift() });
+  }
+  const rank = (m) => m.p ? FAMILIES.indexOf(m.p.family) : FAMILIES.length;
+  named.sort((a, b) => rank(a) - rank(b) || (a.p && b.p ? b.p.v - a.p.v : 0));
+  for (const m of named) {
+    if (m.p) m.slot = `--${m.p.family}-${newest[m.p.family].indexOf(m.p.v)}`;
+    map[m.id] = { key: m.id, name: modelName(m.id), slot: m.slot };
+  }
+  for (const id of order) if (!map[id]) map[id] = { key: "_other", name: "Other", slot: "--other" };
   return { map, order };
 }
 // from: daily buckets from that time on, whatever the range (the History view)
@@ -478,6 +525,15 @@ function drawTokens() {
     : "Turn on older history in setup (Option-click the buddy) to bring in Claude Code's /stats totals and prompt history.");
   else if (!any) { showEmpty("Nothing in this range", "No Claude Code or Cowork replies in the " + T.bk.label + ". Try a longer range."); }
   const col = (slot) => css(slot);
+  // each segment is lit from above; its own hue is unchanged where it meets the one below
+  const sheen = (color, y0, y1) => {
+    if (!ctx.createLinearGradient || !/^#[0-9a-f]{6}$/i.test(color)) return color;
+    const g = ctx.createLinearGradient(0, y1, 0, y0);
+    if (!g || !g.addColorStop) return color;
+    g.addColorStop(0, "#" + color.slice(1).match(/../g).map(h => Math.min(255, Math.round(parseInt(h, 16) * 1.12 + 14)).toString(16).padStart(2, "0")).join(""));
+    g.addColorStop(1, color);
+    return g;
+  };
   const C = { grid: css("--grid"), muted: css("--muted"), bg: css("--bg"), ink: css("--ink") };
   const strip = T.hist && T.bars.some(b => b.plan);
   // legend (always, two or more series)
@@ -529,7 +585,7 @@ function drawTokens() {
       const v = b.seg[s.key], y0 = y(base), y1 = y(base + v);
       const h = y0 - y1 - (j > 0 ? 2 : 0);
       if (h > 0.4) {
-        ctx.fillStyle = col(s.slot);
+        ctx.fillStyle = sheen(col(s.slot), y0, y1);
         ctx.beginPath();
         const r = j === segs.length - 1 ? Math.min(4, bw / 2, h) : 0;
         ctx.roundRect(x, y1, bw, h, [r, r, 0, 0]);
@@ -1232,7 +1288,31 @@ $("copyTable").onclick = () => {
   clearTimeout(copyTimer); copyTimer = setTimeout(() => { $("copyTable").textContent = "Copy"; }, 2000);
 };
 $("cacheReads").onclick = () => { hideCacheReads = !hideCacheReads; store.set("hideCacheReads", String(hideCacheReads)); render(); };
+// The plan limits as gauges. The white mark is how far through its window the clock is: a bar
+// past the mark is being used faster than the window passes.
+const WINDOWS = [[/^Current session$/, 5 * 3600], [/^Week/, 7 * 86400]];
+function gauges() {
+  const box = $("gauges"), now = Date.now() / 1000;
+  const limits = (Array.isArray(current.limits) ? current.limits : []).filter(l => l && l.label && Number.isFinite(l.pct)).slice(0, 4);
+  box.hidden = !limits.length;
+  box.textContent = "";
+  for (const l of limits) {
+    const over = l.resets_at && l.resets_at <= now; // that window has ended; the next check brings the new one
+    const pct = Math.max(0, Math.min(100, l.pct)), size = (WINDOWS.find(([re]) => re.test(l.label)) || [])[1];
+    const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const b = make("button", over ? "" : pct >= 90 || l.severity === "critical" ? "hot" : pct >= 70 || (l.severity && l.severity !== "normal") ? "warn" : "");
+    const line = make("div", "line"), track = make("div", "track");
+    line.append(make("span", "", short(l.label)), make("small", "", over ? "just reset" : l.resets_at ? "resets in " + untilText(l.resets_at, now) : ""), make("b", "", over ? "–" : Math.round(l.pct) + "%"));
+    if (!over && pct > 0) { const f = make("div", "fill"); f.style.width = pct + "%"; track.append(f); }
+    if (!over && size && l.resets_at) { const c = make("div", "clock"); c.style.left = Math.max(0, Math.min(100, 100 - (l.resets_at - now) / size * 100)) + "%"; track.append(c); }
+    b.append(line, track);
+    b.title = l.label + (size ? ". The white mark is how much of the window has passed." : "");
+    b.addEventListener("click", () => { view = "limits"; series = l.label; seriesPicked = true; store.set("view", view); store.set("series", series); hover = null; render(); });
+    box.append(b);
+  }
+}
 function render() {
+  gauges();
   if (!TOKEN_WINDOWS.some(w => w.k === tokenWindow)) tokenWindow = "";
   tabs($("views"), [{ key: "tokens", text: "Tokens" }, { key: "limits", text: "Plan limits" }, { key: "history", text: "History" }], view,
     (k) => { view = k; store.set("view", k); hover = null; tokHover = -1; render(); });
@@ -1297,7 +1377,11 @@ window.addEventListener("resize", redraw);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" || (e.metaKey && e.key === "w")) post({ type: "close" }); });
 window.onPoint = (p, cur) => { if (INIT.demo) return; if (p && p.t) points.push({ t: p.t, v: obj(p.v), r: obj(p.r) }); current = obj(cur); render(); };
 window.onTokens = (t) => { if (INIT.demo) return; tokMeta = obj(t); tokHours = toHours(tokMeta.hours); tokDesktop = toHours(tokMeta.desktop); archive = obj(tokMeta.archive); render(); };
-setInterval(render, 60000); // keep countdowns and the time axis moving
+// Out of sight, new numbers are still drawn as they come, but the clock isn't kept moving.
+let onScreen = true;
+window.onVisible = (on) => { onScreen = !!on; if (on) { hover = null; tokHover = -1; render(); } return 1; };
+window.onBilling = (b) => { if (INIT.demo) return; billing = normBilling(obj(b)); render(); };
+setInterval(() => { if (onScreen) render(); }, 60000); // keep countdowns and the time axis moving
 billing = normBilling(INIT.demo ? demoBilling() : obj(INIT.billing));
 render();
 

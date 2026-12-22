@@ -61,23 +61,27 @@ ARCHIVE = os.path.join(OUT_DIR, "archive.json")
 SNAP_DIR = os.path.join(OUT_DIR, "archive")
 TASKS_DIR = os.path.join(OUT_DIR, "tasks")
 DESKTOP_LOGS = os.path.expanduser("~/Library/Application Support/Claude/local-agent-mode-sessions")
-VERSION = 2  # of how the tallies are counted: a state from an older one rescans once and merges
-PRICE_VERSION = 2  # pre-1.19 stored costs need one correction, independent of rescans
+VERSION = 3  # of how the tallies are counted: a state from an older one rescans once and merges
+PRICE_VERSION = 3  # of the stored costs: older ones are corrected once, independent of rescans
+LINE_COUNT_DEFAULT = 2.0  # how far Claude Code's old /stats totals run over with no logs here to measure it
+LINE_COUNT_MAX = 3.2      # the most a reply-per-line count was seen to run over
 OPEN_HOURS = 12  # how long a reply's output can still be topped up by a later line
 
 # API list prices in dollars per million tokens: (input, output, cache read).
-# Source: platform.claude.com/docs/en/about-claude/pricing (2026-12-03).
+# Source: platform.claude.com/docs/en/about-claude/pricing (2026-12-21).
 # Cache writes cost 1.25x input (5-minute cache) or 2x input (1-hour cache); fast mode
 # doubles everything. Only known IDs and dated/context aliases match; unknown models get no dollar value.
 PRICES = {
     "claude-fable-5-2": (8.0, 40.0, 0.20), "claude-mythos-5-2": (8.0, 40.0, 0.20),
     "claude-fable-5-1": (10.0, 50.0, 0.25), "claude-mythos-5-1": (10.0, 50.0, 0.25),
     "claude-fable-5": (10.0, 50.0, 1.0), "claude-mythos-5": (10.0, 50.0, 1.0),
+    "claude-opus-5-6": (4.0, 20.0, 0.20),
     "claude-opus-5-5": (4.0, 20.0, 0.20), "claude-opus-5": (5.0, 25.0, 0.50),
     "claude-opus-4-8": (5.0, 25.0, 0.50), "claude-opus-4-7": (5.0, 25.0, 0.50),
     "claude-opus-4-6": (5.0, 25.0, 0.50), "claude-opus-4-5": (5.0, 25.0, 0.50),
     "claude-opus-4-1": (15.0, 75.0, 1.50), "claude-opus-4": (15.0, 75.0, 1.50),
     "claude-sonnet-4": (3.0, 15.0, 0.30),
+    "claude-sonnet-5-6": (2.0, 10.0, 0.10),
     "claude-sonnet-5-5": (2.0, 10.0, 0.10), "claude-sonnet-5": (2.0, 10.0, 0.20),
     "claude-sonnet-4-6": (3.0, 15.0, 0.30), "claude-sonnet-4-5": (3.0, 15.0, 0.30),
     "claude-haiku-5-5": (0.10, 0.50, 0.01), "claude-haiku-4-5": (1.0, 5.0, 0.10),
@@ -144,7 +148,7 @@ def valid_state(state):
         return False
     if any(not isinstance(key, str) for key in state["seen"]):
         return False
-    for key in ("sessions", "open", "file_identities", "buddy_records"):
+    for key in ("sessions", "open", "file_identities", "buddy_records", "lines"):
         if key in state and not isinstance(state[key], dict):
             return False
     if state.get("buddy_seen") is not None and not isinstance(state["buddy_seen"], dict):
@@ -183,7 +187,8 @@ def load_state():
 
 def reprice_state(state):
     """Correct retained model costs once, after recovery and before any new replies."""
-    if state.get("prices") == PRICE_VERSION:
+    done = state.get("prices")
+    if done == PRICE_VERSION:
         return
     if not valid_state(state) or "tally" not in state:
         return
@@ -194,10 +199,12 @@ def reprice_state(state):
             for model, row in hour["m"].items():
                 # Same dated/context suffix grammar as price_for; no prefix guesses.
                 match = re.fullmatch(r"(claude-sonnet-5-5|claude-opus-4-1|claude-opus-4|"
-                                     r"claude-sonnet-4|claude-mythos-5)(?:[-@]\d{8})?(?:\[[^\]]+\])?", model)
+                                     r"claude-sonnet-4|claude-mythos-5|claude-opus-5-6|claude-sonnet-5-6)(?:[-@]\d{8})?(?:\[[^\]]+\])?", model)
                 if not match:
                     continue
                 if match[1] == "claude-sonnet-5-5":
+                    if done == 2:
+                        continue  # version 2 already took this one off
                     row[5] = round(max(0, row[5] - row[3] * .10 / 1e6), 6)
                 elif row[5] == 0 and sum(row[:4]):
                     unpriced.append((model, row))
@@ -234,7 +241,28 @@ def top_up(entry, out, hours, sessions):
         add_session(sessions, sess, hour, extra, value, 0)
 
 
-def tally_line(d, hours, seen, live, sessions, recovered=False):
+def note_line(lines, day, model, by_line, by_reply):
+    """Keep both counts per UTC day: every log line's tokens, and each reply's once."""
+    row = lines.setdefault(day, {}).setdefault(model, [0, 0])
+    row[0] += by_line; row[1] += by_reply
+
+
+def line_factor(lines):
+    """How far counting every log line runs over counting each reply once, as a function of the
+    model. Measured from the logs on this Mac; LINE_COUNT_DEFAULT where there's too little."""
+    totals, whole = {}, [0, 0]
+    for models in lines.values():
+        for model, (by_line, by_reply) in models.items():
+            for row in (totals.setdefault(model, [0, 0]), whole):
+                row[0] += by_line; row[1] += by_reply
+
+    def ratio(row, otherwise):
+        return min(LINE_COUNT_MAX, max(1.0, row[0] / row[1])) if row and row[1] >= 1_000_000 else otherwise
+    overall = ratio(whole, LINE_COUNT_DEFAULT)
+    return lambda model: ratio(totals.get(model), overall)
+
+
+def tally_line(d, hours, seen, live, sessions, recovered=False, lines=None):
     """Add one assistant reply to the hourly tallies. Returns True if it counted. live: the
     replies whose later lines can still raise their output, {key: [hour, model, output, session, fast,
     prompt tokens]}."""
@@ -247,9 +275,17 @@ def tally_line(d, hours, seen, live, sessions, recovered=False):
     key = (msg.get("id") or d.get("uuid") or "")[-16:]
     if not key:
         return False
+    total = sum(usage.get(k) or 0 for k in ("input_tokens", "output_tokens",
+                "cache_creation_input_tokens", "cache_read_input_tokens"))
+    day = str(d.get("timestamp") or "")[:10]
     if key in seen:
+        grown = 0
         if key in live:
+            before = live[key][2]
             top_up(live[key], usage.get("output_tokens") or 0, hours, sessions)
+            grown = live[key][2] - before
+        if lines is not None and day:
+            note_line(lines, day, model, total, grown)
         return False
     sess = (d.get("sessionId") or "")[:8]
     if recovered and sess and "session:" + sess in seen:
@@ -280,6 +316,8 @@ def tally_line(d, hours, seen, live, sessions, recovered=False):
     if recovered:
         h["r"] = 1
     live[key] = [hour, model, out, sess, fast, inp + read + write]
+    if lines is not None:
+        note_line(lines, day, model, total, total)
     return True
 
 
@@ -294,6 +332,16 @@ def merge_hours(old, new):
         n["s"] += [s for s in o.get("s") or [] if s not in n["s"]]
         if o.get("r"):
             n["r"] = 1
+    return new
+
+
+def merge_lines(old, new):
+    """The fuller count of each day: a rescan can't see the logs that are gone."""
+    for day, models in old.items():
+        have = new.setdefault(day, {})
+        for model, row in models.items():
+            if model not in have or row[0] > have[model][0]:
+                have[model] = list(row)
     return new
 
 
@@ -326,7 +374,7 @@ def backup_tallies(label):
             shutil.copy2(path, folder)
 
 
-def scan_log(raw_lines, hours, seen, live, sessions, recovered=False):
+def scan_log(raw_lines, hours, seen, live, sessions, recovered=False, lines=None):
     """Tally the assistant replies in some log lines. Returns how many were new."""
     counted = 0
     for raw in raw_lines:
@@ -334,14 +382,14 @@ def scan_log(raw_lines, hours, seen, live, sessions, recovered=False):
             continue
         try:
             d = json.loads(raw)
-            if d.get("type") == "assistant" and tally_line(d, hours, seen, live, sessions, recovered):
+            if d.get("type") == "assistant" and tally_line(d, hours, seen, live, sessions, recovered, lines):
                 counted += 1
         except (ValueError, TypeError, AttributeError):  # not a line of Claude Code's: skip it
             continue
     return counted
 
 
-def scan_all(hours, desktop, offsets, seen, live, sessions, identities=None):
+def scan_all(hours, desktop, offsets, seen, live, sessions, identities=None, lines=None):
     """Read appended lines, or replay a replaced log through reply deduplication."""
     identities = {} if identities is None else identities
     counted = 0
@@ -370,7 +418,9 @@ def scan_all(hours, desktop, offsets, seen, live, sessions, identities=None):
             except OSError:
                 continue
             end = chunk.rfind(b"\n") + 1  # leave a half-written last line for next time
-            counted += scan_log(chunk[:end].splitlines(), tallies, seen, live, sessions)
+            # /stats leaves Cowork out, so its lines don't count towards that comparison
+            counted += scan_log(chunk[:end].splitlines(), tallies, seen, live, sessions,
+                                lines=lines if tallies is hours else None)
             offsets[path] = start + end
     return counted
 
@@ -575,6 +625,24 @@ def changed(src, path):
     return True
 
 
+def counts_replies(d):
+    """True for a /stats cache from Claude Code 2.1.354 or later. Before that its totals counted
+    every log line, and a reply spans two or three; 5 was the last version of that cache."""
+    versions = [d.get(k) for k in ("version", "dailyModelTokensVersion")]
+    return "countedBefore" in d or any(isinstance(v, int) and v > 5 for v in versions)
+
+
+def keep_total(old, new, right, fixed):
+    """The total to keep, and whether it counts each reply once. Totals only grow, except when a
+    fixed Claude Code corrects one it counted by line. It leaves days whose logs are gone as they
+    were, so an unchanged total is still the old kind, and one far too low lost its logs."""
+    if old is None:
+        return new, fixed
+    if fixed and not right and old / LINE_COUNT_MAX <= new < old:
+        return new, True
+    return (old if right and not fixed else max(old, new)), right
+
+
 def merge_stats(arch, key, path, snapshot=True):
     """Copy the numbers from Claude Code's /stats cache. They are counters, so keep the larger
     value: a cache rebuilt after its logs were pruned can't shrink the history."""
@@ -592,6 +660,7 @@ def merge_stats(arch, key, path, snapshot=True):
             os.makedirs(SNAP_DIR, exist_ok=True)
             shutil.copy2(path, snap)
         src["computed"] = max(src.get("computed") or "", computed)
+    fixed = counts_replies(d)
     days = src["days"]
     for r in d.get("dailyActivity") or []:
         if isinstance(r, dict) and isinstance(r.get("date"), str):
@@ -600,14 +669,25 @@ def merge_stats(arch, key, path, snapshot=True):
             day["a"] = [max(a, b) for a, b in zip(day.get("a", [0, 0, 0]), new)]
     for r in d.get("dailyModelTokens") or []:
         if isinstance(r, dict) and isinstance(r.get("date"), str) and isinstance(r.get("tokensByModel"), dict):
-            t = days.setdefault(r["date"], {}).setdefault("t", {})
+            day = days.setdefault(r["date"], {})
+            t, right = day.setdefault("t", {}), set(day.get("c") or [])
             for model, n in r["tokensByModel"].items():
                 if isinstance(n, (int, float)):
-                    t[model] = max(t.get(model, 0), int(n))
+                    t[model], ok = keep_total(t.get(model), int(n), model in right, fixed)
+                    if ok:
+                        right.add(model)
+            if right:
+                day["c"] = sorted(right)
     for model, u in (d.get("modelUsage") or {}).items():
         if isinstance(u, dict):  # same order as the hourly tallies: input, output, cache write, cache read
             new = [u.get(k) or 0 for k in ("inputTokens", "outputTokens", "cacheCreationInputTokens", "cacheReadInputTokens")]
-            src["life"][model] = [max(a, b) for a, b in zip(src["life"].get(model, [0, 0, 0, 0]), new)]
+            old, right = src["life"].get(model), set(src.get("life_c") or [])
+            total, ok = keep_total(sum(old) if old else None, sum(new), model in right, fixed)
+            if ok and model not in right:
+                src["life"][model] = new
+                src["life_c"] = sorted(right | {model})
+            else:
+                src["life"][model] = [max(a, b) for a, b in zip(old or [0, 0, 0, 0], new)]
     for k in ("totalSessions", "totalMessages"):
         if isinstance(d.get(k), int):
             src[k] = max(src.get(k, 0), d[k])
@@ -669,7 +749,7 @@ def scan():
     imported = os.path.exists(ARCHIVE)
     archive_error = None
     try:
-        view = archive_view(update_archive(write=False), {})
+        view = archive_view(update_archive(write=False), {}, (load(STATE, None) or {}).get("lines") or {})
     except Exception:
         view = (load(TALLY, {}) or {}).get("archive") or {"days": {}, "prompts": {}, "messages": 0}
         archive_error = "Cannot read archive.json; keeping the last published history"
@@ -712,21 +792,30 @@ def split(model, n, life, mix, factor):
     return parts + [0, round(cost, 6)]
 
 
-def archive_view(arch, hours):
+def archive_view(arch, hours, lines=None):
     """The archive as the chart reads it. days: per UTC date (Claude Code's own day boundary),
     each model's tokens split by type ("e": 1), plus messages, sessions and tool calls. Days
     from before Claude Code kept tokens per day get the rest of its lifetime totals, spread by
-    each day's message count ("e": 2). prompts: per hour, how many and in which sessions."""
+    each day's message count ("e": 2). prompts: per hour, how many and in which sessions.
+    lines: the day counts from note_line(). With them, totals from before Claude Code 2.1.354,
+    which counted every log line, are brought down to one count per reply. A day whose logs here
+    add up to the old total is complete in the logs, so its total isn't used at all."""
     days, life = {}, {}
+    over = line_factor(lines) if lines is not None else lambda model: 1.0
+    logged = {day: sum(row[0] for row in models.values()) for day, models in (lines or {}).items()}
     view = {"sessions": 0, "messages": 0, "first": None, "computed": None}
     for src in arch["stats"].values():
         for date, v in src["days"].items():
             day = days.setdefault(date, {"t": {}, "a": [0, 0, 0]})
+            right = v.get("c") or []
             for model, n in v.get("t", {}).items():
-                day["t"][model] = day["t"].get(model, 0) + n
+                day["t"][model] = day["t"].get(model, 0) + (n if model in right else int(n / over(model)))
+                if model not in right:
+                    day["old"] = day.get("old", 0) + n
             day["a"] = [a + b for a, b in zip(day["a"], v.get("a", [0, 0, 0]))]
         for model, f in src["life"].items():
-            life[model] = [a + b for a, b in zip(life.get(model, [0, 0, 0, 0]), f)]
+            by = 1.0 if model in (src.get("life_c") or []) else over(model)
+            life[model] = [a + int(b / by) for a, b in zip(life.get(model, [0, 0, 0, 0]), f)]
         view["sessions"] += src.get("totalSessions", 0)
         view["messages"] += src.get("totalMessages", 0)
         for k, pick in (("first", min), ("computed", max)):
@@ -738,7 +827,9 @@ def archive_view(arch, hours):
     factor = cache_write_factor(hours)
     out = {}
     for date, v in days.items():
-        out[date] = {"m": {m: split(m, n, life, mix, factor) for m, n in v["t"].items() if n > 0}, "a": v["a"]}
+        whole = v.get("old", 0) > 0 and logged.get(date, 0) >= v["old"] * 0.995
+        out[date] = {"m": {} if whole else {m: split(m, n, life, mix, factor) for m, n in v["t"].items() if n > 0},
+                     "a": v["a"]}
         if out[date]["m"]:
             out[date]["e"] = 1
     with_tokens = [d for d in days if days[d]["t"]]
@@ -1021,15 +1112,17 @@ def main():
     offsets, seen = state.get("files", {}), set(state.get("seen", []))
     identities = state.get("file_identities", {})
     sessions, live = state.get("sessions", {}), state.get("open", {})
+    lines = state.get("lines", {})
     buddy = tally.get("buddy", {})
     rebuild = "--rebuild" in sys.argv or (state.get("v") != VERSION and bool(state or hours))
     if rebuild:
         backup_tallies("rebuild")
-    counted = scan_all(hours, desktop, offsets, seen, live, sessions, identities) if state or not hours else 0
+    counted = scan_all(hours, desktop, offsets, seen, live, sessions, identities, lines) if state or not hours else 0
     if rebuild:  # rescan from nothing and merge: it corrects what's stored and loses nothing
         fresh_hours, fresh_desktop, fresh_sessions, fresh_seen, offsets = {}, {}, {}, set(), {}
-        identities = {}
-        scan_all(fresh_hours, fresh_desktop, offsets, fresh_seen, {}, fresh_sessions, identities)
+        identities, fresh_lines = {}, {}
+        scan_all(fresh_hours, fresh_desktop, offsets, fresh_seen, {}, fresh_sessions, identities, fresh_lines)
+        lines = merge_lines(lines, fresh_lines)
         hours, desktop = merge_hours(hours, fresh_hours), merge_hours(desktop, fresh_desktop)
         sessions = merge_sessions(sessions, fresh_sessions)
         seen |= fresh_seen
@@ -1107,7 +1200,7 @@ def main():
     archive = tally.get("archive")
     if "--history" in sys.argv:
         try:
-            archive = archive_view(history, hours) if history is not None else tally.get("archive")
+            archive = archive_view(history, hours, lines) if history is not None else tally.get("archive")
         except Exception:  # never lose the hourly tallies over the archive; keep the last good one
             archive = tally.get("archive")
             archive_error = "Cannot read archive history; keeping the last published history"
@@ -1126,7 +1219,7 @@ def main():
                  "seen": sorted(seen), "buddy_offset": buddy_offset,
                  "buddy_identity": buddy_identity, "buddy_seen": buddy_seen, "buddy_records": buddy_records,
                  "tally": tally,
-                 "sessions": sessions, "open": {k: v for k, v in live.items() if int(v[0]) >= since}})
+                 "sessions": sessions, "lines": lines, "open": {k: v for k, v in live.items() if int(v[0]) >= since}})
     save(TALLY, tally)
 
     now_h = int(time.time() // 3600 * 3600)

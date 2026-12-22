@@ -243,7 +243,7 @@ return function(t, dir)
         speech.chunks = function() return { "one", "two", "three" } end
         multiBefore, multiStarts, multiEnds, ended = countCommands("speak"), 0, 0, nil
         V.speak("Long answer.", "answer", {
-          onStart = function() multiStarts = multiStarts + 1; sayings[#sayings + 1] = V.turn and V.turn.saying end,
+          onStart = function() multiStarts = multiStarts + 1; sayings[#sayings + 1] = V.turn and V.turn.whole end,
           onEnd = function(cut) multiEnds = multiEnds + 1; ended = "multi" end,
         })
         advance("multi")

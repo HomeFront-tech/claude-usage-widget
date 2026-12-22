@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PAGE = (Path(__file__).resolve().parent.parent / "chart.html").read_text(encoding="utf-8")
+NOW = datetime(2025, 12, 3, 12, tzinfo=timezone.utc).timestamp()
 SCRIPT = PAGE.rsplit("<script>", 1)[1].rsplit("</script>", 1)[0]
 
 
@@ -714,7 +715,44 @@ tokenWindow="all"; render(); assert(!els.since.textContent.includes(":"));
         self.assertLess(PAGE.index('id="wrap"'), PAGE.index('id="copyControl"'))
         self.assertLess(PAGE.index('id="copyControl"'), PAGE.index('id="tip"'))
         self.assertIn('.copy { position: absolute;', PAGE)
-        self.assertIn('.totals button { height: 90px; }', PAGE)
+        self.assertIn('.totals button { height: 78px;', PAGE)
+
+    def test_data_blocks_are_parsed_and_a_broken_line_is_skipped(self):
+        # chart.lua leaves tokens and points out of INIT and fills these blocks instead
+        script = SCRIPT.replace("/*__INIT__*/null", json.dumps({"demo": False, "current": {}}))
+        blocks = r"""
+document.getElementById("tokensData").textContent='{"hours":{"1764763200":{"m":{"claude-opus-5-6":[1,2,3,4,1,0.5]},"s":["a\\u003cb"]}}}';
+document.getElementById("pointsData").textContent='{"t":5,"v":{"Current session":7}}\n{"t":6,"v":{bad}}\n{"t":9,"v":{"Curre';
+"""
+        self.run_js("const saved = {};\n" + HARNESS + blocks + script + r"""
+assert.equal(points.length,1); assert.equal(points[0].v["Current session"],7);
+assert.equal(tokHours.length,1); assert.equal(tokHours[0].s[0],"a<b");
+""")
+
+    def test_gauges_show_limits_clock_and_ended_windows(self):
+        self.page(r"""
+const g=els.gauges; assert.equal(g.hidden,false); assert.equal(g.children.length,3);
+const text=i=>g.children[i].children[0].textContent, track=i=>g.children[i].children[1].children;
+assert(text(0).includes("24%")); assert.equal(track(0)[0].style.width,"24%"); assert.equal(track(0)[1].style.left,"80%");
+assert.equal(g.children[1].className,"hot"); assert.equal(track(1)[1].style.left,"50%");
+assert(text(2).includes("just reset")); assert(!text(2).includes("60%")); assert.equal(track(2).length,0);
+g.children[1].listeners.click(); assert.equal(view,"limits"); assert.equal(series,"Week · all models");
+current={}; render(); assert.equal(els.gauges.hidden,true);
+""", init={"current": {"limits": [
+            {"label": "Current session", "pct": 24, "severity": "normal", "resets_at": NOW + 3600},
+            {"label": "Week · all models", "pct": 93, "severity": "normal", "resets_at": NOW + 3.5 * 86400},
+            {"label": "Week · Fable", "pct": 60, "severity": "normal", "resets_at": NOW - 5}]}})
+
+    def test_family_colours_stay_put_whatever_the_ranking(self):
+        self.page(r"""
+const h=(id,n)=>({m:{[id]:[n,0,0,0,1,0]}});
+const a=modelSlots([h("claude-opus-5-6",1),h("claude-opus-5-5",900),h("claude-sonnet-5-6",5),h("claude-mythos-5-2",3)]);
+const b=modelSlots([h("claude-opus-5-6",900),h("claude-opus-5-5",1),h("claude-sonnet-5-6",5),h("claude-mythos-5-2",3)]);
+assert.deepEqual(a.map,b.map);
+assert.equal(a.map["claude-opus-5-6"].slot,"--opus-0"); assert.equal(a.map["claude-opus-5-5"].slot,"--opus-1");
+assert.equal(a.map["claude-mythos-5-2"].slot,"--mythos-0");
+assert.deepEqual(Object.keys(a.map),["claude-opus-5-6","claude-opus-5-5","claude-sonnet-5-6","claude-mythos-5-2"]);
+""")
 
     def test_local_windows_dst_edges_and_old_saved_ranges(self):
         self.page(r"""

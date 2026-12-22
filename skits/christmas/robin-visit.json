@@ -1,0 +1,22 @@
+{
+  "id": "robin-visit",
+  "name": "A robin lands",
+  "group": "cosy",
+  "weight": 3,
+  "needs": [],
+  "length": 10,
+  "sprites": {
+    "robin": {"pixel": 2, "colors": {"b": "#7a5236", "d": "#59391f", "r": "#e8602c", "w": "#f2ead8", "e": "#141014", "y": "#f2b63c", "l": "#8a6a4a"}, "anims": {"fly": {"fps": 6, "frames": [["dd........", ".dd..bbb..", "..ddbbbeb.", "...bbbbrry", "bbbbbrrrr.", "..wwwrrr..", "....ww....", ".........."], ["..........", ".....bbb..", "....bbbeb.", "...bbbbrry", "bbbddrrrr.", "..dddrrr..", ".dd.ww....", "dd........"]]}, "sit": {"fps": 2, "frames": [["..........", ".....bbb..", "....bbbeb.", "...bbbrrry", "bbbddrrrr.", "..dddrrr..", "....wwr...", "....l.l..."], [".....bbb..", "....bbbeb.", "....bbbrry", "...bbrrrr.", "bbbddrrr..", "..dddrr...", "....wwr...", "....l.l..."]]}}}
+  },
+  "actors": [
+    {"sprite": "robin", "layer": "front", "keys": [{"t": 0, "x": 225, "y": 20, "anim": "fly", "flip": true}, {"t": 2.2, "at": "top", "dx": 8, "dy": 2, "ease": "out"}, {"t": 2.3, "at": "top", "dx": 8, "dy": 2, "anim": "sit"}, {"t": 5.5, "at": "top", "dx": 8, "dy": 2}, {"t": 5.6, "at": "top", "dx": -8, "dy": 2, "flip": false}, {"t": 7.4, "at": "top", "dx": -8, "dy": 2}, {"t": 7.5, "anim": "fly", "flip": true}, {"t": 9.6, "x": -30, "y": 30, "ease": "in"}]}
+  ],
+  "buddy": [
+    {"t": 0.8, "look": "top", "for": 6},
+    {"t": 2.6, "say": ["A visitor! Don't move.", "Hello, round friend."]},
+    {"t": 3.2, "emit": {"glyphs": ["♪", "♫"], "color": "#f7f7f7", "count": 4, "from": "head"}},
+    {"t": 5, "say": ["I am a perch now.", "It likes the hat."]},
+    {"t": 7.8, "action": "wave", "for": 1.2},
+    {"t": 8, "say": ["Come back with friends!", "Bye, little one."]}
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "snowball-fight",
+  "name": "Snowball swap",
+  "group": "snow",
+  "weight": 3,
+  "length": 11,
+  "sprites": {
+    "bundled-kid": {"pixel": 3, "colors": {"w": "#f7f7f7", "b": "#3f7fd0", "f": "#e8bb93", "e": "#1a1414", "p": "#e58c8c", "r": "#d9353b", "o": "#7b5cc4", "m": "#d9353b", "k": "#33363d", "s": "#7a4f30"}, "anims": {"stand": {"frames": [["...www...", "...bbb...", "..bbbbb..", ".wwwwwww.", "..ffffff.", "..fefefe.", "..fpfffp.", ".rrrrrrr.", "..ooorr..", ".ooooooo.", "mooooooom", "..ooooo..", "..kk.kk..", "..ss.ss.."]]}, "walk": {"fps": 3, "frames": [["...www...", "...bbb...", "..bbbbb..", ".wwwwwww.", "..ffffff.", "..fefefe.", "..fpfffp.", ".rrrrrrr.", "..ooorr..", ".ooooooo.", "mooooooom", "..ooooo..", "..kk.kk..", ".ss...ss."], ["...www...", "...bbb...", "..bbbbb..", ".wwwwwww.", "..ffffff.", "..fefefe.", "..fpfffp.", ".rrrrrrr.", "..ooorr..", ".ooooooo.", "mooooooom", "..ooooo..", "...kkk...", "..ss.ss.."]]}, "throw": {"frames": [["m..www...", "o..bbb...", "o.bbbbb..", "owwwwwww.", "o.ffffff.", ".ofefefe.", "..fpfffp.", ".rrrrrrr.", "..ooorr..", "..oooooo.", "..ooooom.", "..ooooo..", "..kk.kk..", "..ss.ss.."]]}}}
+  },
+  "actors": [
+    {"sprite": "bundled-kid", "layer": "front", "keys": [{"t": 0, "x": 225, "y": 158, "anim": "walk", "flip": false}, {"t": 1.4, "x": 175, "y": 158, "ease": "out"}, {"t": 1.5, "anim": "stand"}, {"t": 2.2, "anim": "throw"}, {"t": 2.6, "anim": "stand"}, {"t": 6.6, "anim": "throw"}, {"t": 7, "anim": "stand"}, {"t": 8.6, "anim": "walk", "flip": true}, {"t": 10.6, "x": 232, "y": 158, "ease": "in"}]},
+    {"sprite": "snowball", "layer": "front", "keys": [{"t": 2.3, "x": 163, "y": 122, "anim": "idle"}, {"t": 2.75, "x": 135, "y": 70, "ease": "out"}, {"t": 3.1999999999999997, "x": 100, "y": 124, "ease": "in"}]},
+    {"sprite": "splat", "layer": "front", "keys": [{"t": 3.2, "x": 100, "y": 134, "anim": "poof"}, {"t": 3.8, "x": 100, "y": 134}]},
+    {"sprite": "snowball", "layer": "front", "keys": [{"t": 4.8, "x": 140, "y": 122, "anim": "idle"}, {"t": 5.2, "x": 158, "y": 80, "ease": "out"}, {"t": 5.6, "x": 176, "y": 132, "ease": "in"}]},
+    {"sprite": "splat", "layer": "front", "keys": [{"t": 5.6, "x": 176, "y": 142, "anim": "poof"}, {"t": 6.2, "x": 176, "y": 142}]},
+    {"sprite": "snowball", "layer": "front", "keys": [{"t": 6.7, "x": 163, "y": 122, "anim": "idle"}, {"t": 7.15, "x": 140, "y": 62, "ease": "out"}, {"t": 7.6000000000000005, "x": 101, "y": 96, "ease": "in"}]},
+    {"sprite": "splat", "layer": "front", "keys": [{"t": 7.6, "x": 101, "y": 108, "anim": "poof"}, {"t": 8.2, "x": 101, "y": 108}]}
+  ],
+  "buddy": [
+    {"t": 1, "look": [175, 135], "for": 1.2},
+    {"t": 1.6, "say": ["Oh no. I know that look.", "Friendly fire only!"]},
+    {"t": 3.2, "action": "shaken", "for": 0.8},
+    {"t": 4, "say": ["Right. My turn.", "Cold! Cold! Revenge!"]},
+    {"t": 4.6, "action": "wave", "for": 0.6},
+    {"t": 5.7, "action": "joy", "for": 0.8},
+    {"t": 6.4, "say": "Direct hit!"},
+    {"t": 7.5, "action": "duck", "for": 0.5},
+    {"t": 8.6, "say": ["Truce. Cocoa later?", "Good match. Brr."]}
+  ]
+}

@@ -31,7 +31,7 @@ import buddy_agent as agent  # noqa: E402
 
 CLAUDE = bc.CLAUDE
 APPROVE = os.path.join(HERE, "buddy-opus-approve")
-MODEL = "claude-opus-5-5"
+MODEL = "claude-opus-5-6"
 # Reading and searching need no click. WebFetch isn't here: a URL can carry data out, so
 # it asks like everything else.
 READ_TOOLS = "Read,Grep,Glob,WebSearch"

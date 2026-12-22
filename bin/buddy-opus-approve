@@ -34,14 +34,21 @@ TOOL = {
 }
 
 
+def clean(text):
+    """Control and invisible characters written out, so they can't disguise anything."""
+    return "".join(json.dumps(c, ensure_ascii=True)[1:-1]
+                   if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in text)
+
+
 def detail_of(tool, tool_input):
     """Show every argument: omitted scope fields can change what an approval allows."""
-    if tool == "Bash" and set(tool_input) == {"command"}:
-        detail = str(tool_input["command"]).replace("\\", "\\\\")
-    else:
-        detail = json.dumps(tool_input, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
-    return "".join(json.dumps(c, ensure_ascii=True)[1:-1]
-                   if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in detail)
+    if tool == "Bash" and isinstance(tool_input.get("command"), str) and tool_input["command"]:
+        detail = clean(tool_input["command"].replace("\\", "\\\\"))
+        rest = {k: v for k, v in tool_input.items() if k != "command"}
+        if rest:  # on its own line, which the command can't imitate: its line breaks are escaped
+            detail += "\nalso: " + clean(json.dumps(rest, separators=(",", ":"), ensure_ascii=False, sort_keys=True))
+        return detail
+    return clean(json.dumps(tool_input, separators=(",", ":"), ensure_ascii=False, sort_keys=True))
 
 
 def record(run, tool, detail, decision):

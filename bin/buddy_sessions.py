@@ -27,7 +27,9 @@ SEND_CHARS = 4000
 # A question the session is waiting on: a Return now would answer it (usually "Yes").
 DIALOG = re.compile(r"Do you want to|Would you like to|Esc to cancel|Enter to (?:confirm|select)|"
                     r"(?:^|\s)[❯>]\s*1\.\s|\(y/n\)|\[Y/n\]|Press (?:Enter|Return) to", re.I | re.M)
-RULE = re.compile(r"^\s*[─━-]{20,}\s*$")
+# A wide window draws a small sprite over the right end of the input box's rules.
+RULE = re.compile(r"^\s*[─━-]{20,}(?:\s{2,}\S.*)?$")
+SPRITE = re.compile(r"\s{4,}\S.*$")
 
 
 class SessionError(Exception):
@@ -88,6 +90,21 @@ def _own_pids() -> set:
     return {t.get("pid") for t in bt.all_tasks() if t.get("pid") and t.get("state") != "ended"}
 
 
+def _in_terminal(info: dict) -> bool:
+    """A session someone can type into. One resumed in Terminal can still say it came from the desktop app,
+    so those count when they have a terminal; the app's own have none."""
+    if info.get("entrypoint") == "cli":
+        return True
+    return (info.get("entrypoint") == "claude-desktop" and info.get("kind") in (None, "interactive")
+            and _tty_of(info["pid"]) is not None)
+
+
+def _hands_off(name: str) -> bool:
+    """Named in config.lua's ai.hands_off: Buddy may list and read it, never type into it."""
+    marks = buddy_agent.load_config().get("hands_off") or []
+    return any(isinstance(m, str) and m.strip() and m.strip().lower() in name.lower() for m in marks)
+
+
 def list_all() -> list:
     """The running terminal sessions, newest activity first, except Buddy's own tasks and any in a private folder."""
     out, own = [], _own_pids()
@@ -99,7 +116,7 @@ def list_all() -> list:
     for entry in entries:
         info = bt.session_file(entry.stem)
         pid = info.get("pid")
-        if (not isinstance(pid, int) or not info.get("sessionId") or pid in own or info.get("entrypoint") != "cli"
+        if (not isinstance(pid, int) or not info.get("sessionId") or pid in own or not _in_terminal(info)
                 or not bt.pid_alive(pid) or not _same_process(info)):
             continue
         cwd = str(info.get("cwd") or "")
@@ -330,7 +347,10 @@ def prompt_box(screen: Optional[str]) -> Optional[str]:
     """What is between the last two horizontal rules: Claude Code's input box."""
     lines = (screen or "").rstrip().splitlines()
     rules = [i for i, line in enumerate(lines) if RULE.match(line)]
-    return "\n".join(lines[rules[-2] + 1:rules[-1]]) if len(rules) >= 2 else None
+    if len(rules) < 2:
+        return None
+    # what is sent is one line with single spaces, so a wide gap is where the sprite starts
+    return "\n".join(SPRITE.sub("", line) for line in lines[rules[-2] + 1:rules[-1]])
 
 
 def in_prompt(screen: Optional[str], text: str) -> Optional[bool]:
@@ -353,6 +373,8 @@ def send(ref, text: str) -> dict:
     text = from_tag() + " " + text
     session = find(ref)
     name = session["name"]
+    if _hands_off(name) or _hands_off(str(session.get("tmux") or "")):
+        raise SessionError("%s is on the owner's hands-off list. Not typing into it." % name)
     if not _foreground(session["pid"]):
         raise SessionError("%s isn't in front on its terminal (it may be suspended or gone). Not typing into it." % name)
     door = next((d for d in (Tmux(session), Terminal(session)) if d.open()), None)

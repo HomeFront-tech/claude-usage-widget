@@ -1,0 +1,137 @@
+{
+ "id": "gingerbread",
+ "name": "Gingerbread Claude",
+ "group": "christmas",
+ "colors": {
+  "body": "#bb6a2b",
+  "shade": "#8a4415",
+  "shine": "#d98d48",
+  "eye": "#3a1704"
+ },
+ "palette": {
+  "ginger": "#bb6a2b",
+  "gingerD": "#8a4415",
+  "gingerL": "#d98d48",
+  "icing": "#fffaf0",
+  "icingS": "#e6d6c4",
+  "red_": "#e8283c",
+  "green_": "#22a85a",
+  "gum": "#ff5fb0",
+  "gold_": "#ffce33",
+  "cinn": "#6d2f0c"
+ },
+ "behind": [
+  [-4, 4, 4, 1, "ginger"],
+  [14, 4, 4, 1, "ginger"],
+  [-5, 5, 2, 1, "ginger"],
+  [-3, 5, 1, 1, "icing"],
+  [-2, 5, 2, 1, "ginger"],
+  [14, 5, 2, 1, "ginger"],
+  [16, 5, 1, 1, "icing"],
+  [17, 5, 2, 1, "ginger"],
+  [-5, 6, 1, 1, "ginger"],
+  [-4, 6, 1, 1, "icing"],
+  [-3, 6, 1, 1, "ginger"],
+  [-2, 6, 1, 2, "icing"],
+  [-1, 6, 1, 2, "ginger"],
+  [14, 6, 1, 2, "ginger"],
+  [15, 6, 1, 2, "icing"],
+  [16, 6, 1, 1, "ginger"],
+  [17, 6, 1, 1, "icing"],
+  [18, 6, 1, 1, "ginger"],
+  [-4, 7, 2, 1, "gingerD"],
+  [16, 7, 2, 1, "gingerD"]
+ ],
+ "legs": [
+  [0, 10, 1, 1, "icing"],
+  [1, 10, 1, 1, "ginger"],
+  [2, 10, 1, 1, "icing"],
+  [3, 10, 1, 1, "ginger"],
+  [4, 10, 1, 1, "icing"],
+  [9, 10, 1, 1, "icing"],
+  [10, 10, 1, 1, "ginger"],
+  [11, 10, 1, 1, "icing"],
+  [12, 10, 1, 1, "ginger"],
+  [13, 10, 1, 1, "icing"],
+  [-1, 11, 5, 1, "ginger"],
+  [4, 11, 1, 1, "gingerD"],
+  [9, 11, 5, 1, "ginger"],
+  [14, 11, 1, 1, "gingerD"]
+ ],
+ "body": [
+  [0, 1, 1, 1, "gingerD"],
+  [13, 1, 1, 8, "gingerD"],
+  [0, 8, 1, 1, "icing"],
+  [3, 8, 2, 1, "icing"],
+  [7, 8, 2, 1, "icing"],
+  [11, 8, 2, 1, "icing"],
+  [1, 9, 2, 1, "icing"],
+  [3, 9, 2, 1, "gingerD"],
+  [5, 9, 1, 1, "icing"],
+  [6, 9, 2, 1, "red_"],
+  [8, 9, 1, 1, "gingerD"],
+  [9, 9, 2, 1, "icing"],
+  [11, 9, 2, 1, "gingerD"],
+  [13, 9, 1, 1, "icing"]
+ ],
+ "face": [
+  [1, 6, 2, 1, "gum"],
+  [11, 6, 2, 1, "gum"]
+ ],
+ "top": [
+  [9, -5, 2, 1, "green_"],
+  [12, -5, 2, 1, "green_"],
+  [5, -4, 4, 1, "ginger"],
+  [10, -4, 1, 1, "green_"],
+  [11, -4, 1, 1, "red_"],
+  [12, -4, 1, 1, "green_"],
+  [3, -3, 1, 1, "icing"],
+  [4, -3, 1, 1, "ginger"],
+  [5, -3, 1, 1, "icing"],
+  [6, -3, 1, 1, "gingerL"],
+  [7, -3, 1, 1, "ginger"],
+  [8, -3, 1, 1, "icing"],
+  [9, -3, 1, 1, "ginger"],
+  [10, -3, 1, 1, "icing"],
+  [2, -2, 1, 1, "icing"],
+  [3, -2, 1, 1, "ginger"],
+  [4, -2, 1, 1, "icing"],
+  [5, -2, 1, 1, "ginger"],
+  [6, -2, 2, 1, "icing"],
+  [8, -2, 1, 1, "ginger"],
+  [9, -2, 1, 1, "icing"],
+  [10, -2, 1, 1, "ginger"],
+  [11, -2, 1, 1, "icing"],
+  [2, -1, 9, 1, "ginger"],
+  [11, -1, 1, 1, "gingerD"]
+ ],
+ "reactions": {
+  "shaken": {
+   "glyphs": ["🍪", "•", "✦"],
+   "from": "head",
+   "vy": -32,
+   "spread": 90,
+   "rate": 4,
+   "size": 13
+  },
+  "dizzy": {
+   "glyphs": ["🍪", "🌀"]
+  },
+  "joy": {
+   "glyphs": ["🍬", "✨", "🍭"]
+  },
+  "love": {
+   "glyphs": ["🍪", "❤️"]
+  },
+  "dance": {
+   "glyphs": ["🍭", "♪"]
+  },
+  "sleep": {
+   "glyphs": ["🥛", "z"]
+  }
+ },
+ "lines": {
+  "click": ["Run, run, as fast as tests!", "Don't bite the dev.", "Freshly baked, fully typed.", "Watch the icing!"],
+  "idle": ["Smells like cinnamon here.", "One crumb short of a build.", "Is that a glass of milk?!", "Crunchy outside, kind in."]
+ }
+}

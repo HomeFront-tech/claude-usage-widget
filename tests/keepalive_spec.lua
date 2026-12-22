@@ -1,0 +1,31 @@
+-- keepalive.lua: the opt-in launchd job that opens Buddy again (into a temp home; no real job).
+return function(t, dir)
+  local K = dofile(dir .. "/keepalive.lua")
+  local home = t.tmpdir()
+  hs.fs.mkdir(home .. "/Library")
+  hs.fs.mkdir(home .. "/Library/Application Support")
+  hs.fs.mkdir(home .. "/Library/Application Support/claude-usage-widget")
+  local ran = {}
+  local function sync(on, app)
+    return K.sync({ on = on, id = "test.buddy", app = app or "/Applications/A & B.app", dir = "/w", home = home, uid = "501",
+      wait = 0, run = function(a) ran[#ran + 1] = table.concat(a, " ") end })
+  end
+  local p = K.paths("test.buddy", home)
+  t.eq(sync(false), "same", "off and never on: nothing to do")
+  t.eq(#ran, 0, "off: launchctl isn't called")
+  t.eq(sync(true), "on", "turned on")
+  local made = hs.plist.read(p.plist)
+  t.eq(made and made.Label, "test.buddy.keepalive", "the job's label")
+  t.eq(made and made.StartInterval, 300, "every five minutes")
+  t.eq(made and made.ProgramArguments[3], "/Applications/A & B.app", "a path with an & survives")
+  t.eq(made and made.ProgramArguments[5], p.note, "the job knows the stay-quit note")
+  t.eq(sync(true), "same", "already set up: left alone")
+  K.stayQuit("test.buddy", home)
+  t.ok(hs.fs.attributes(p.note), "Quit in the menu leaves a note")
+  sync(true)
+  t.eq(hs.fs.attributes(p.note), nil, "opening him clears the note")
+  t.eq(sync(true, "/Applications/Moved.app"), "on", "the app moved: the job is rewritten")
+  t.eq(ran[#ran], "bootout gui/501/test.buddy.keepalive", "and the old one taken out first")
+  t.eq(sync(false), "off", "turned off")
+  t.eq(hs.fs.attributes(p.plist), nil, "the job's file is gone")
+end

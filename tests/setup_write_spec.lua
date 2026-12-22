@@ -51,6 +51,8 @@ return function(t, dir)
       json = { encode = function(v) return v.text and string.format("%q", v.text) or "{}" end },
       screen = { mainScreen = function() return { frame = function() return { x = 0, y = 0, w = 1000, h = 1000 } end } end },
       focus = function() end, reload = function() error("must not reload") end,
+      host = { uuid = function() return "spec" end },
+      task = { new = function() return { start = function(self) return self end } end },
       timer = { doAfter = function() timers = timers + 1; return {} end },
       webview = { new = function() return view end, usercontent = { new = function()
         return { setCallback = function(self, fn) cb = fn; return self end }

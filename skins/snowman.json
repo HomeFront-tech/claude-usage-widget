@@ -1,0 +1,107 @@
+{
+ "id": "snowman",
+ "name": "Snowman Claude",
+ "group": "christmas",
+ "colors": {
+  "body": "#f6fbff",
+  "shade": "#bcd6f2",
+  "shine": "#ffffff"
+ },
+ "palette": {
+  "snow": "#f6fbff",
+  "snowS": "#bcd6f2",
+  "snowD": "#8fb3dd",
+  "hat": "#3b3752",
+  "hatL": "#77709a",
+  "red_": "#e22b39",
+  "redD": "#9e1524",
+  "carrot": "#ff8a1f",
+  "carrotD": "#cc5c0a",
+  "coal": "#24222a",
+  "twig": "#7a4a22",
+  "holly": "#1f9a52",
+  "berry": "#ff3b48"
+ },
+ "float": 5,
+ "shadow": 44,
+ "behind": [
+  [-5, 2, 1, 1, "twig"],
+  [-3, 2, 1, 1, "twig"],
+  [16, 2, 1, 1, "twig"],
+  [18, 2, 1, 1, "twig"],
+  [-4, 3, 2, 1, "twig"],
+  [16, 3, 2, 1, "twig"],
+  [-3, 4, 2, 1, "twig"],
+  [15, 4, 2, 1, "twig"],
+  [-2, 5, 2, 1, "twig"],
+  [14, 5, 2, 1, "twig"]
+ ],
+ "legs": [
+  [-1, 10, 1, 1, "snowS"],
+  [0, 10, 10, 1, "snow"],
+  [10, 10, 2, 2, "red_"],
+  [12, 10, 2, 1, "snow"],
+  [14, 10, 2, 1, "snowS"],
+  [-2, 11, 8, 1, "snow"],
+  [6, 11, 2, 1, "coal"],
+  [8, 11, 2, 1, "snow"],
+  [12, 11, 3, 1, "snow"],
+  [15, 11, 2, 1, "snowS"],
+  [0, 12, 1, 1, "snowD"],
+  [1, 12, 13, 1, "snowS"],
+  [14, 12, 1, 1, "snowD"]
+ ],
+ "body": [
+  [13, 2, 1, 4, "snowS"],
+  [12, 6, 2, 2, "snowS"],
+  [12, 8, 1, 1, "snowS"],
+  [0, 9, 9, 1, "red_"],
+  [9, 9, 2, 1, "redD"],
+  [11, 9, 3, 1, "red_"]
+ ],
+ "face": [
+  [6, 5, 2, 1, "carrot"],
+  [6, 6, 5, 1, "carrot"],
+  [11, 6, 1, 1, "carrotD"]
+ ],
+ "top": [
+  [3, -7, 1, 4, "hatL"],
+  [4, -7, 7, 4, "hat"],
+  [3, -3, 5, 1, "red_"],
+  [8, -3, 2, 1, "holly"],
+  [10, -3, 1, 1, "red_"],
+  [3, -2, 6, 1, "redD"],
+  [9, -2, 1, 1, "berry"],
+  [10, -2, 1, 1, "redD"],
+  [1, -1, 12, 1, "hat"]
+ ],
+ "reactions": {
+  "shaken": {
+   "glyphs": ["❄", "•", "❅"],
+   "from": "head",
+   "vy": -32,
+   "spread": 90,
+   "rate": 4,
+   "size": 13
+  },
+  "dizzy": {
+   "glyphs": ["💧", "🌀"]
+  },
+  "joy": {
+   "glyphs": ["❄", "✨", "⛄"]
+  },
+  "love": {
+   "glyphs": ["🥕", "💙"]
+  },
+  "dance": {
+   "glyphs": ["❄", "♪"]
+  },
+  "sleep": {
+   "glyphs": ["❄", "z"]
+  }
+ },
+ "lines": {
+  "click": ["Stay frosty!", "Nose job: 100% carrot.", "Chill, it's just a bug.", "Hugs? Keep them short."],
+  "idle": ["Please don't turn up heat.", "I'm mostly water, like you.", "Snow day. Still working.", "Melting under the deadline."]
+ }
+}

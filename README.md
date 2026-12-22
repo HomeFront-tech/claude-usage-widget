@@ -237,8 +237,9 @@ page's title, never the whole title), so it knows your usual ones and spots them
 sooner. The list stays on your Mac and Forget clears it.
 
 **Skins.** Right-click → **Skin** to dress the buddy up: colours, outfits, memes,
-superheroes, games and anime, movies and TV, and Halloween costumes, over 60 in all,
-or **Surprise me** for a random one. **Change on its own** puts on a random skin every
+superheroes, games and anime, movies and TV, Halloween costumes and Christmas outfits, over 70 in all,
+or **Surprise me** for a random one. **Wardrobe…** opens a window with a live preview of
+every skin, search and favourites; click one to wear it. **Change on its own** puts on a random skin every
 few hours (a Halloween costume stays on). Each skin has its own reactions (shake the Witch
 and bats fly out, shake the Pumpkin and it spits seeds) and a few lines of its own,
 and with a brain the buddy knows what it's dressed as. Your pick sticks across restarts
@@ -247,6 +248,20 @@ and updates. To browse them all, animated, with buttons to play each one's react
 ```sh
 tools/skins-gallery        # tools/skins-gallery stop to stop its little local server
 ```
+
+**Christmas.** From December 1 to 26 there are fairy lights, snow, a tree and little
+Christmas skits, and the buddy wears a Santa suit if it was in its Classic look. Right-click →
+**Christmas** turns it off or on; `christmas = true` or `false` in config.lua forces it.
+
+**Usage window.** The page loads quietly after start, so a click on the card shows it at once
+(`chart_ready = false` loads it on the click instead). Every tab has your plan limits on top; the
+white mark is how much of that window has passed. Claude Code before 2.1.354 counted long
+replies two or three times in its own `/stats`; history taken from there is brought down to
+one count per reply and marked as estimated.
+
+**Staying open.** `keep_running = true` in config.lua opens Claude Buddy.app again within five
+minutes if something stopped it, so the limit history has no holes. Quit in its own menu
+keeps it shut.
 
 **Halloween.** From October 24 to 31 the buddy puts on a witch hat (unless you've
 already picked a Halloween skin) and holds a jack-o'-lantern candy pail. A spider
@@ -477,7 +492,7 @@ chat and the bubble, and on Telegram when the job came from there or you're away
 the Mac. Reply to one of those Telegram messages, or tell the buddy in the chat, and your
 answer is typed into the session. `/tasks` lists the sessions and `/stop 2` ends one; the
 right-click menu's **Task sessions** reopens a window, copies a link or stops one.
-Sessions start on Sonnet 5.5 at your Claude Code effort, unless Sonnet reads the job
+Sessions start on Sonnet 5.6 at your Claude Code effort, unless Sonnet reads the job
 first and says it needs Opus or Fable (the card shows its pick and why; setting `tasks =
 { model = ... }` or `tasks = { route = false }` turns that off). Ask for another model or effort when you hand over the job ("start a Fable 5.2 session at medium effort", "use Opus 4.7
 to tidy my notes"), and the yes-or-no question shows the model and effort it'll use.

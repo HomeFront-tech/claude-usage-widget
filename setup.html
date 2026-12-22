@@ -414,7 +414,7 @@ const state = {
   personality: Object.assign({}, INIT.personality),
   voice: Object.assign({ listen: false, answers: false, bubbles: false, outLoud: 0,
     voice: { engine: "system" }, phrase: "okay Buddy" }, INIT.voice || {}),
-  apps: arr(INIT.apps), moodLabel: Object.fromEntries(arr(INIT.moods).map(m => [m.key, m.label]))
+  apps: arr(INIT.apps), scanning: !!INIT.scanning, moodLabel: Object.fromEntries(arr(INIT.moods).map(m => [m.key, m.label]))
 };
 
 // ----- steps -----
@@ -793,11 +793,13 @@ function renderApps() {
     box.appendChild(row);
   }
   if (!box.children.length) {
-    const empty = document.createElement("div"); empty.className = "app"; empty.textContent = "No apps match.";
+    const empty = document.createElement("div"); empty.className = "app"; empty.textContent = state.scanning ? "Looking for your apps…" : "No apps match.";
     box.appendChild(empty);
   }
 }
 $("appSearch").oninput = renderApps;
+// The app list arrives after the page opens (rendering every icon takes a while).
+window.setApps = (list) => { state.apps = arr(list); state.scanning = false; applyAuto(state.autoReactions); };
 if (!state.autoReactions) applyAuto(false);
 else renderApps();
 

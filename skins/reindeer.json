@@ -1,0 +1,151 @@
+{
+ "id": "reindeer",
+ "name": "Reindeer Claude",
+ "group": "christmas",
+ "colors": {
+  "body": "#a5622e",
+  "shade": "#713d18",
+  "shine": "#cc8a4e"
+ },
+ "palette": {
+  "fur": "#a5622e",
+  "furD": "#713d18",
+  "furL": "#cc8a4e",
+  "tan": "#efd2a3",
+  "tanD": "#d3ab74",
+  "antler": "#e6c084",
+  "antlerD": "#a87c45",
+  "red_": "#d91f33",
+  "redD": "#951022",
+  "gold_": "#ffd23a",
+  "nose": "#ff2a2a",
+  "noseL": "#ffd0c8",
+  "halo": "#ff3b3b66",
+  "halo2": "#ff3b3b33",
+  "hoof": "#2c1b10"
+ },
+ "glow": "nose",
+ "behind": [
+  [-4, 1, 3, 1, "furD"],
+  [17, 1, 3, 1, "furD"],
+  [-4, 2, 1, 1, "furD"],
+  [-3, 2, 2, 1, "tan"],
+  [-1, 2, 2, 1, "furD"],
+  [15, 2, 2, 1, "furD"],
+  [17, 2, 2, 1, "tan"],
+  [19, 2, 1, 1, "furD"],
+  [-3, 3, 1, 1, "furD"],
+  [-2, 3, 2, 1, "tan"],
+  [0, 3, 1, 2, "fur"],
+  [15, 3, 1, 2, "fur"],
+  [16, 3, 2, 1, "tan"],
+  [18, 3, 1, 1, "furD"],
+  [-2, 4, 2, 1, "furD"],
+  [16, 4, 2, 1, "furD"]
+ ],
+ "legs": [
+  [2, 10, 1, 1, "fur"],
+  [4, 10, 1, 1, "fur"],
+  [9, 10, 1, 1, "fur"],
+  [11, 10, 1, 1, "fur"],
+  [2, 11, 1, 1, "hoof"],
+  [4, 11, 1, 1, "hoof"],
+  [9, 11, 1, 1, "hoof"],
+  [11, 11, 1, 1, "hoof"]
+ ],
+ "body": [
+  [5, 0, 4, 2, "furL"],
+  [4, 6, 6, 1, "tan"],
+  [3, 7, 8, 1, "tan"],
+  [3, 8, 1, 1, "tanD"],
+  [4, 8, 6, 1, "tan"],
+  [10, 8, 1, 1, "tanD"],
+  [0, 9, 3, 1, "red_"],
+  [3, 9, 1, 1, "gold_"],
+  [4, 9, 2, 1, "red_"],
+  [6, 9, 2, 1, "gold_"],
+  [8, 9, 2, 1, "red_"],
+  [10, 9, 1, 1, "gold_"],
+  [11, 9, 3, 1, "red_"]
+ ],
+ "face": {
+  "fps": 2,
+  "frames": [
+   [
+    [5, 4, 4, 1, "halo2"],
+    [4, 5, 2, 2, "halo"],
+    [6, 5, 1, 1, "noseL"],
+    [7, 5, 1, 1, "nose"],
+    [8, 5, 2, 2, "halo"],
+    [6, 6, 2, 1, "nose"],
+    [5, 7, 4, 1, "halo2"]
+   ],
+   [
+    [5, 5, 1, 2, "halo2"],
+    [6, 5, 1, 1, "noseL"],
+    [7, 5, 1, 1, "nose"],
+    [8, 5, 1, 2, "halo2"],
+    [6, 6, 2, 1, "nose"]
+   ]
+  ]
+ },
+ "top": [
+  [-3, -8, 1, 2, "antler"],
+  [0, -8, 1, 2, "antler"],
+  [13, -8, 1, 2, "antler"],
+  [16, -8, 1, 2, "antler"],
+  [3, -7, 1, 2, "antler"],
+  [10, -7, 1, 2, "antler"],
+  [-3, -6, 2, 1, "antler"],
+  [0, -6, 2, 1, "antler"],
+  [12, -6, 2, 1, "antler"],
+  [15, -6, 2, 1, "antler"],
+  [-2, -5, 1, 1, "antlerD"],
+  [-1, -5, 5, 1, "antler"],
+  [10, -5, 5, 1, "antler"],
+  [15, -5, 1, 1, "antlerD"],
+  [1, -4, 1, 1, "antlerD"],
+  [2, -4, 2, 1, "antler"],
+  [10, -4, 2, 1, "antler"],
+  [12, -4, 1, 1, "antlerD"],
+  [2, -3, 1, 2, "antlerD"],
+  [3, -3, 1, 1, "antler"],
+  [10, -3, 1, 1, "antler"],
+  [11, -3, 1, 2, "antlerD"],
+  [3, -2, 2, 1, "antler"],
+  [9, -2, 2, 1, "antler"],
+  [3, -1, 1, 1, "antlerD"],
+  [4, -1, 1, 1, "antler"],
+  [9, -1, 1, 1, "antler"],
+  [10, -1, 1, 1, "antlerD"]
+ ],
+ "reactions": {
+  "shaken": {
+   "glyphs": ["🥕", "❄", "✦"],
+   "from": "head",
+   "vy": -32,
+   "spread": 90,
+   "rate": 4,
+   "size": 13
+  },
+  "dizzy": {
+   "glyphs": ["🌀", "❄"]
+  },
+  "joy": {
+   "glyphs": ["🥕", "✨"]
+  },
+  "love": {
+   "glyphs": ["❤️", "🥕"]
+  },
+  "dance": {
+   "glyphs": ["🔔", "♪"]
+  },
+  "sleep": {
+   "glyphs": ["❄", "z"]
+  }
+ },
+ "lines": {
+  "click": ["Nose on. Debugging lights!", "I'll work for carrots.", "Red means: found the bug.", "Up, up and ship it!"],
+  "idle": ["Practising takeoffs.", "My antlers catch WiFi.", "Fog? I've got this.", "No reindeer games today."]
+ }
+}

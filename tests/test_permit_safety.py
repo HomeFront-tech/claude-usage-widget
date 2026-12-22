@@ -107,13 +107,13 @@ class PermitSafetyTest(unittest.TestCase):
             self.seed("1" * 12, "Bash", {"command": "printf hello"})
         with mock.patch.object(bt, "alive", return_value=True), \
                 mock.patch.object(bt, "tmux_path", return_value="fake-tmux"), \
-                mock.patch.object(bt, "tmux", return_value=mock.Mock(returncode=0)) as tmux, \
+                mock.patch.object(bt, "tmux", return_value=mock.Mock(returncode=0, stdout="❯ ")) as tmux, \
                 mock.patch.object(bt, "reply_pane", return_value="%1"), \
                 mock.patch.object(bt, "check_foreground"), \
                 mock.patch.object(bt.time, "sleep", side_effect=arrive):
             with self.assertRaises(bt.TaskError):
                 bt.send(self.tid, "yes")
-            self.assertEqual([c.args[0] for c in tmux.call_args_list], ["load-buffer", "paste-buffer"])
+            self.assertEqual([c.args[0] for c in tmux.call_args_list], ["capture-pane", "load-buffer", "paste-buffer"])
 
     def test_dead_listener_rejects_tap_even_if_cleanup_could_not_get_lock(self):
         rid = "1" * 12
@@ -148,6 +148,17 @@ class PermitSafetyTest(unittest.TestCase):
         summary = bt.permit_summary({"tool_name": "mcp__demo__run", "tool_input": {"name": "a\x00\u202eb"}})
         self.assertIn(r'"name":"a\u0000\u202eb"', summary)
 
+    def shown_args(self, tool, text):
+        """Every argument, read back from what the phone shows."""
+        if tool != "Bash":
+            return json.loads(text.split(": ", 1)[1])
+        command, rest = text.split("\nalso: ")  # exactly one real line break
+        return dict(json.loads(rest), command=command)
+
+    def test_a_command_cannot_imitate_the_line_of_other_arguments(self):
+        text = bt.permit_detail({"tool_name": "Bash", "tool_input": {"command": 'ls\nalso: {"timeout":1}'}})
+        self.assertNotIn("\n", text)
+
     def test_phone_previews_distinguish_sandbox_and_search_scope(self):
         for tool, args, field, before, after in (
             ("Bash", {"command": "rm -rf build", "description": "clean", "timeout": 1000,
@@ -159,10 +170,11 @@ class PermitSafetyTest(unittest.TestCase):
                 full = dict(args, **{field: after})
                 second = bt.permit_summary({"tool_name": tool, "tool_input": full})
                 self.assertNotEqual(first, second)
-                self.assertEqual(json.loads(second.split(": ", 1)[1]), full)
+                self.assertEqual(self.shown_args(tool, second), full)
                 reordered = dict(reversed(list(full.items())))
                 self.assertEqual(second, bt.permit_summary({"tool_name": tool, "tool_input": reordered}))
-                self.assertEqual(second, tool + ": " + json.dumps(full, sort_keys=True, separators=(",", ":")))
+                if tool != "Bash":
+                    self.assertEqual(second, tool + ": " + json.dumps(full, sort_keys=True, separators=(",", ":")))
 
     def test_phone_previews_count_and_escape_all_arguments(self):
         for tool, args in (
@@ -174,7 +186,7 @@ class PermitSafetyTest(unittest.TestCase):
             with self.subTest(tool=tool):
                 payload = dict(self.payload, tool_name=tool, tool_input=args)
                 detail = bt.permit_detail(payload)
-                self.assertEqual(json.loads(detail.split(": ", 1)[1]), args)
+                self.assertEqual(self.shown_args(tool, detail), args)
                 self.assertNotIn("\u200b", detail)
                 args["extra"] = "\u200b" * 600
                 self.assertGreater(len(bt.permit_detail(payload)), bt.PERMIT_CHARS)

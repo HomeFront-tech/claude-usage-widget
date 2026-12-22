@@ -89,4 +89,21 @@ return function(t, dir)
   t.eq(E.crashWorthIt("Safari", "d1"), true, "and a second one that day")
   t.eq(E.crashWorthIt("Safari", "d1"), false, "the third that day is left alone")
   t.eq(E.crashWorthIt("Safari", "d2"), true, "a new day starts the count again")
+
+  -- one bad pattern doesn't stop the other rules, and is said once
+  local said, realPrint = {}, env.print
+  env.print = function(m) said[#said + 1] = tostring(m) end
+  local before = #heard
+  E.start({ system_events = false, events = {
+    { log = "/fake/log", match = "[", cooldown = 0 },
+    { log = "/fake/log", match = "x(", cooldown = 0 },
+    { log = "/fake/log", match = "good", cooldown = 0 },
+  } }, function(ev) heard[#heard + 1] = ev end)
+  content = content .. "x good\n"
+  t.ok(pcall(tick), "a bad pattern doesn't break the watcher")
+  content = content .. "x good\n"
+  pcall(tick)
+  env.print = realPrint
+  t.eq(#heard - before, 2, "the good rule still reacts")
+  t.eq(#said, 2, "each bad rule is named once")
 end

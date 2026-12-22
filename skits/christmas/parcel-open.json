@@ -1,0 +1,18 @@
+{
+  "id": "parcel-open",
+  "name": "Open the parcel",
+  "group": "pole",
+  "weight": 0,
+  "length": 7,
+  "actors": [
+    {"sprite": "parcel", "layer": "front", "keys": [{"t": 0, "x": 158, "y": 158, "anim": "idle"}, {"t": 1, "x": 158, "y": 150}, {"t": 1.3, "x": 158, "y": 158}, {"t": 1.6, "x": 158, "y": 148}, {"t": 2, "x": 158, "y": 158}, {"t": 2.6, "anim": "open"}, {"t": 7, "x": 158, "y": 158}]},
+    {"sprite": "puff", "layer": "front", "keys": [{"t": 2.5, "x": 158, "y": 146, "anim": "poof"}, {"t": 3.3, "x": 158, "y": 138}]}
+  ],
+  "buddy": [
+    {"t": 0.4, "look": [158, 145], "for": 2.6},
+    {"t": 0.6, "say": ["The parcel is wiggling.", "Okay, opening it now."]},
+    {"t": 2.7, "emit": {"glyphs": ["★", "✦", "♥"], "color": "#ffd45c", "count": 10, "from": "side"}},
+    {"t": 2.8, "action": "joy", "for": 1.4},
+    {"t": 3.4, "say": ["Socks! I have no feet... wait.", "Confetti! My favourite."]}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "one-big-flake",
+  "name": "One big snowflake",
+  "group": "snow",
+  "weight": 2,
+  "length": 8,
+  "sprites": {
+    "big-flake": {"pixel": 3, "colors": {"w": "#ffffff", "s": "#a9c6ee"}, "anims": {"idle": {"frames": [["...w...", ".s.w.s.", "..sws..", "wwwwwww", "..sws..", ".s.w.s.", "...w..."]]}}}
+  },
+  "actors": [
+    {"sprite": "big-flake", "layer": "front", "keys": [{"t": 0, "x": 70, "y": -2, "anim": "idle"}, {"t": 1.2, "x": 130, "y": 34, "ease": "inout"}, {"t": 2.4, "x": 76, "y": 66, "ease": "inout"}, {"t": 3.6, "at": "face", "dy": 14, "ease": "inout"}, {"t": 4.6, "at": "face", "dy": 14}]}
+  ],
+  "buddy": [
+    {"t": 0.4, "look": [90, 30], "for": 1.2},
+    {"t": 1.6, "look": [100, 60], "for": 1.2},
+    {"t": 1.8, "say": ["That one's for me.", "Ooh. A big one."]},
+    {"t": 2.8, "look": "face", "for": 1.8},
+    {"t": 4.6, "action": "startle", "for": 0.8},
+    {"t": 4.6, "emit": {"glyphs": ["❄", "*"], "color": "#ffffff", "count": 6, "from": "head"}},
+    {"t": 5, "say": ["Cold nose! Worth it.", "Boop. Melted."]}
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "id": "cocoa-break",
+  "name": "Cocoa break",
+  "group": "cosy",
+  "weight": 2,
+  "eveningWeight": 5,
+  "length": 9,
+  "sprites": {
+    "marshmallow": {"pixel": 3, "colors": {"w": "#fff8ee", "p": "#ffd6e2"}, "anims": {"idle": {"frames": [["ww", "pp"]]}}}
+  },
+  "actors": [
+    {"sprite": "marshmallow", "layer": "front", "keys": [{"t": 2.6, "x": 147, "y": 60, "anim": "idle"}, {"t": 3.6, "x": 147, "y": 122, "ease": "in"}]},
+    {"sprite": "marshmallow", "layer": "front", "keys": [{"t": 3.4, "x": 153, "y": 60, "anim": "idle"}, {"t": 4.4, "x": 151, "y": 122, "ease": "in"}]}
+  ],
+  "buddy": [
+    {"t": 0.5, "prop": "mug", "for": 8},
+    {"t": 0.8, "say": ["Cocoa o'clock.", "Time for something warm."]},
+    {"t": 3, "say": "Extra marshmallows, please."},
+    {"t": 3, "look": "hand", "for": 1.6},
+    {"t": 4.6, "action": "eat", "for": 1.6},
+    {"t": 5, "emit": {"glyphs": ["♥"], "color": "#ff8fc4", "count": 4, "from": "hand"}},
+    {"t": 6.4, "say": ["Perfect. Ten out of ten.", "My pixels feel toasty."]}
+  ]
+}

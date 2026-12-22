@@ -9,6 +9,7 @@
 -- Loading this does nothing; buddy.lua makes the store with H.new(folder, config).
 
 local H = {}
+local save = dofile((debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or ".") .. "/save.lua")
 
 local DEFAULTS = {
   sit_minutes = 60, break_minutes = 5, daily_cap = 8,
@@ -453,11 +454,8 @@ function Store:save()
     end
   end
   mkdirs(self.dir)
-  local f = io.open(self.path, "w")
-  if not f then return false end
-  f:write(hs.json.encode({ goals = self.goals, plans = self.plans, log = self.log_, eaten = self.eaten,
-    asked = self.asked, events = self.events, goalAsk = self.goalAsk, progressDay = self.progressDay }))
-  f:close()
+  if not save(self.path, hs.json.encode({ goals = self.goals, plans = self.plans, log = self.log_, eaten = self.eaten,
+    asked = self.asked, events = self.events, goalAsk = self.goalAsk, progressDay = self.progressDay })) then return false end
   self.dirty = false
   return true
 end
@@ -467,6 +465,7 @@ function Store:wipe()
   self:_reset()
   hs.settings.clear("claudeBuddy.dropOffset." .. self.newPath .. ".reading")
   os.remove(self.path)
+  os.remove(self.path .. ".tmp")
   os.remove(self.newPath)
   os.remove(self.newPath .. ".reading")
 end

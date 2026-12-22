@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wardrobe</title>
+<!-- The skin picker (wardrobe.lua). Lua inlines the shared theme, buddy_draw.js, the list of
+     skins and each skin file's raw text, so the page needs nothing from disk or the network. -->
+<style>/*__THEME__*/</style>
+<style>
+  :root { --brass: #e8b866; --brass-deep: #9a6a2c; --wood: #2a1c15; --wood-hi: #4a3021; --cream: #fff4e0; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { padding-top: 32px; color: var(--ink); font: 13px/1.4 var(--font); -webkit-user-select: none; user-select: none;
+    background:
+      radial-gradient(900px 500px at 15% -10%, rgba(217,119,87,.30), transparent 65%),
+      radial-gradient(800px 600px at 105% 110%, rgba(52,132,128,.26), transparent 65%),
+      repeating-linear-gradient(90deg, rgba(255,220,170,.028) 0 2px, transparent 2px 46px, rgba(0,0,0,.22) 46px 48px),
+      linear-gradient(180deg, #2b1d17, #1b1412 75%); }
+  #app { height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 16px; }
+  button, select, input { font: inherit; color: var(--ink); }
+  button { cursor: pointer; }
+
+  header { display: flex; align-items: center; gap: 12px; }
+  h1 { margin: 0; flex: 1; font: 600 30px/1.1 var(--font-display); letter-spacing: -.01em; color: var(--cream);
+    text-shadow: 0 2px 0 rgba(0,0,0,.45), 0 0 24px rgba(232,184,102,.35); white-space: nowrap; }
+  h1 small { font: 500 12px var(--font); color: var(--brass); margin-left: 10px; letter-spacing: .04em; text-shadow: none; }
+  #search { width: 230px; min-width: 0; height: 34px; border-radius: 17px; border: 1px solid #6b4a33; padding: 0 14px;
+    background: rgba(0,0,0,.34); box-shadow: inset 0 2px 5px rgba(0,0,0,.45); -webkit-user-select: text; user-select: text; }
+  .gold { border: 1px solid #f5d69a; border-radius: 10px; font-weight: 700; color: #2b1a08 !important;
+    background: linear-gradient(180deg, #ffdd9a, var(--brass) 45%, #c98f3e);
+    box-shadow: 0 1px 0 rgba(255,255,255,.55) inset, 0 3px 0 var(--brass-deep), 0 6px 14px rgba(0,0,0,.4); }
+  .gold:hover:not(:disabled) { filter: brightness(1.08); }
+  .gold:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--brass-deep); }
+  #surprise { height: 34px; padding: 0 14px; white-space: nowrap; }
+
+  #tabs { display: flex; flex-wrap: wrap; gap: 5px; }
+  #tabs button { --h: 30; border-radius: 16px; padding: 4px 8px; border: 1px solid hsl(var(--h) 45% 42% / .55);
+    background: hsl(var(--h) 45% 22% / .55); font-weight: 600; font-size: 11.5px; }
+  #tabs button:hover { background: hsl(var(--h) 50% 30% / .8); }
+  #tabs button[aria-selected="true"] { background: linear-gradient(180deg, hsl(var(--h) 68% 60%), hsl(var(--h) 62% 45%));
+    border-color: hsl(var(--h) 80% 76%); color: #140d08; box-shadow: 0 3px 10px hsl(var(--h) 70% 40% / .45); }
+  #tabs b { margin-left: 4px; font-weight: 700; opacity: .7; }
+
+  #body { flex: 1; min-height: 0; display: grid; grid-template-columns: 372px minmax(0, 1fr); gap: 14px; }
+
+  #preview { --h: 24; min-height: 0; overflow: auto; display: flex; flex-direction: column; border-radius: 18px;
+    background: linear-gradient(180deg, var(--wood-hi), var(--wood)); border: 1px solid #6e4a30;
+    box-shadow: 0 14px 34px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,220,170,.16); }
+  #stage { position: relative; flex: 1 0 300px; margin: 10px 10px 0; border-radius: 12px; overflow: hidden;
+    display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+    background:
+      radial-gradient(60% 18% at 50% 87%, hsl(var(--h) 90% 75% / .55), transparent 70%),
+      conic-gradient(from 155deg at 50% -18%, transparent 0 8deg, rgba(255,236,196,.17) 14deg 36deg, transparent 42deg),
+      linear-gradient(180deg, transparent 0 80%, #6b4128 80%, #3b2317 100%),
+      repeating-linear-gradient(90deg, hsl(var(--h) 52% 24%) 0 18px, hsl(var(--h) 58% 33%) 30px, hsl(var(--h) 52% 19%) 44px);
+    box-shadow: inset 0 0 50px rgba(0,0,0,.55); }
+  #stage::before { content: ""; position: absolute; inset: 0 0 auto; height: 16px;
+    background: linear-gradient(180deg, #f1c97c, #a8742f); box-shadow: 0 4px 10px rgba(0,0,0,.45); }
+  #bubble { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 86%;
+    padding: 8px 13px; border-radius: 14px; background: #fffdf8; color: #24170f; font-weight: 600; text-align: center;
+    box-shadow: 0 6px 16px rgba(0,0,0,.35); overflow-wrap: anywhere; }
+  #bubble::after { content: ""; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent;
+    border-bottom: 0; border-top-color: #fffdf8; }
+  #bubble:empty { display: none; }
+  #big { display: block; width: 100%; max-width: 350px; max-height: 80%; object-fit: contain; object-position: bottom;
+    margin-bottom: 4px; position: relative; cursor: pointer; }
+  #info { padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 9px; }
+  #name { margin: 0; font: 600 23px/1.15 var(--font-display); color: var(--cream); overflow-wrap: anywhere; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  #chip { --h: 24; border-radius: 10px; padding: 2px 9px; font-size: 11px; font-weight: 700; color: hsl(var(--h) 90% 88%);
+    background: hsl(var(--h) 55% 30%); border: 1px solid hsl(var(--h) 60% 52%); }
+  #wornNote { font-size: 12px; font-weight: 700; color: #a9e0b4; }
+  #wear { flex: 1; height: 42px; font-size: 15px; }
+  #wear:disabled { cursor: default; color: #cdeed3 !important; background: #2f5a3c; border-color: #5f9a6f; box-shadow: none; }
+  #fav { width: 46px; height: 42px; flex: none; border-radius: 10px; border: 1px solid #7a5438; background: rgba(0,0,0,.3);
+    font-size: 21px; color: #c9ab8a; }
+  #fav[aria-pressed="true"] { color: #ffd36b; border-color: var(--brass); background: rgba(232,184,102,.2); }
+  .auto { justify-content: space-between; padding-top: 9px; border-top: 1px solid rgba(255,220,170,.14); color: var(--cream); }
+  #shuffle { height: 30px; border-radius: 8px; background: #1e140f; border: 1px solid #6b4a33; padding: 0 8px; }
+
+  #gridWrap { min-height: 0; overflow-y: auto; border-radius: 18px; padding: 12px; background: rgba(8,5,4,.42);
+    border: 1px solid rgba(255,220,170,.12); box-shadow: inset 0 6px 18px rgba(0,0,0,.45); }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(134px, 1fr)); gap: 10px; }
+  .card { --h: 30; position: relative; border-radius: 14px; overflow: hidden; cursor: pointer; text-align: center;
+    border: 1px solid hsl(var(--h) 42% 40% / .7);
+    background: radial-gradient(90% 70% at 50% 72%, hsl(var(--h) 68% 46% / .72), transparent 72%),
+      linear-gradient(180deg, hsl(var(--h) 38% 23%), hsl(var(--h) 45% 11%));
+    box-shadow: 0 6px 12px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.1);
+    transition: transform .14s ease, box-shadow .14s ease; }
+  .card:hover { transform: translateY(-3px); box-shadow: 0 10px 20px rgba(0,0,0,.5), 0 0 0 1px hsl(var(--h) 75% 62%); }
+  .card[aria-selected="true"] { border-color: #ffe0a3; box-shadow: 0 0 0 2px var(--brass), 0 8px 24px rgba(232,184,102,.45); }
+  .card canvas { display: block; margin: 4px auto 0; }
+  .card .label { display: block; padding: 5px 6px 7px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; background: rgba(0,0,0,.42); border-top: 1px solid rgba(255,255,255,.08); }
+  .card .star { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
+    background: rgba(0,0,0,.4); color: #f2dfc4; font-size: 15px; opacity: 0; }
+  .card:hover .star, .card:focus-within .star, .card .star[aria-pressed="true"] { opacity: 1; }
+  .card .star[aria-pressed="true"] { color: #ffd36b; }
+  .card .worn { position: absolute; top: 6px; left: 6px; display: none; border-radius: 8px; padding: 1px 7px; font-size: 10px;
+    font-weight: 800; letter-spacing: .06em; text-transform: uppercase; background: #9fe0ad; color: #0d2a15; }
+  .card.on .worn { display: block; }
+  #empty { display: none; padding: 40px 16px; text-align: center; color: var(--cream); }
+
+  @media (max-width: 760px) {
+    #app { gap: 8px; padding: 2px 12px 12px; }
+    h1 small { display: none; }
+    h1 { font-size: 24px; }
+    #search { width: 170px; }
+    #body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 10px; }
+    #preview { flex-direction: row; overflow: hidden; height: 250px; }
+    #stage { flex: 0 0 46%; margin: 8px 0 8px 8px; }
+    #bubble { top: 24px; font-size: 12px; }
+    #big { max-height: 66%; }
+    #info { flex: 1; min-width: 0; justify-content: center; }
+  }
+  @media (max-width: 480px) {
+    h1 { display: none; }
+    #search { flex: 1; }
+  }
+</style>
+</head>
+<body>
+<main id="app">
+  <header>
+    <h1>Wardrobe<small id="total"></small></h1>
+    <input id="search" type="search" placeholder="Search skins" aria-label="Search skins" autocomplete="off" spellcheck="false">
+    <button id="surprise" class="gold" type="button">&#127922; Surprise me</button>
+  </header>
+  <nav id="tabs" role="tablist" aria-label="Skin groups"></nav>
+  <div id="body">
+    <section id="preview" aria-label="Preview">
+      <div id="stage"><div id="bubble" aria-live="polite"></div><canvas id="big" aria-hidden="true"></canvas></div>
+      <div id="info">
+        <h2 id="name"></h2>
+        <div class="row"><span id="chip"></span><span id="wornNote"></span></div>
+        <div class="row">
+          <button id="wear" class="gold" type="button">Wear it</button>
+          <button id="fav" type="button" aria-pressed="false" aria-label="Favourite">&#9734;</button>
+        </div>
+        <label class="row auto">Change on its own <select id="shuffle"></select></label>
+      </div>
+    </section>
+    <section id="gridWrap">
+      <div id="grid" role="listbox" aria-label="Skins"></div>
+      <div id="empty"></div>
+    </section>
+  </div>
+</main>
+<!--__SKINS__-->
+<script>/*__BUDDY_DRAW__*/</script>
+<script>
+(() => {
+  const I = /*__INIT__*/null || { skins: [], groups: [], current: "classic", shuffle: 0, choices: [] };
+  const B = window.BuddyDraw;
+  const $ = id => document.getElementById(id);
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const post = (type, extra) => {
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.wardrobe;
+    if (h) h.postMessage(Object.assign({ type }, extra || {}));
+  };
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const list = v => Array.isArray(v) ? v : []; // an empty Lua table arrives as {}
+
+  // ---- Skin data: the first copy of each file that parses; a broken one is skipped.
+  const data = {};
+  for (const tag of document.querySelectorAll("script[data-skin]")) {
+    const id = tag.dataset.skin;
+    if (data[id]) continue;
+    try {
+      const d = JSON.parse(tag.textContent);
+      if (d && typeof d === "object" && !Array.isArray(d)) data[id] = d;
+    } catch (e) { console.warn("broken skin", id); }
+  }
+
+  // buddy_draw.js takes hex only; a skin may also name one of Buddy's colours.
+  const NAMED = ["body", "shade", "shine", "eye", "white", "grey", "dark", "red", "yellow", "gold", "brown", "blue", "pink"];
+  const toHex = c => "#" + [c.r, c.g, c.b].map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+  function prepare(id) {
+    const d = Object.assign({}, data[id]);
+    if (d.palette) {
+      const base = B.prepare({ colors: d.colors }).base;
+      d.palette = Object.fromEntries(Object.entries(d.palette).map(([k, v]) => [k, NAMED.includes(v) ? toHex(base[v]) : v]));
+    }
+    try { return B.prepare(d); } catch (e) { return B.prepare({}); }
+  }
+
+  // Classic draws as plain Buddy, so it stays even without a file; any other needs its own.
+  const skins = list(I.skins).filter(s => s && (data[s.id] || s.id === "classic"));
+  const byId = Object.fromEntries(skins.map(s => [s.id, s]));
+
+  // ---- Groups, from the data: the menu's order and labels, then any the list alone names.
+  const HUES = { classic: 18, outfits: 176, memes: 80, heroes: 4, games: 252, screen: 210, halloween: 30, christmas: 138 };
+  const hue = g => {
+    if (g in HUES) return HUES[g];
+    let n = 0;
+    for (const c of String(g)) n = (n * 31 + c.charCodeAt(0)) % 260;
+    return n + 20; // 20..279: never pink
+  };
+  const labels = {};
+  for (const g of list(I.groups)) labels[g.group] = g.label;
+  const groups = [...list(I.groups).map(g => g.group), ...skins.map(s => s.group)]
+    .filter((g, i, a) => a.indexOf(g) === i && skins.some(s => s.group === g));
+  const label = g => labels[g] || String(g).replace(/^./, c => c.toUpperCase());
+
+  // ---- State
+  const FAV_KEY = "claudeBuddy.wardrobe.favourites";
+  let favs = new Set();
+  try { favs = new Set(list(JSON.parse(localStorage.getItem(FAV_KEY) || "[]"))); } catch (e) {}
+  let worn = byId[I.current] ? I.current : (skins[0] || {}).id;
+  let sel = worn, tab = "all", query = "", followNext = false;
+  const cards = {};
+
+  // ---- Drawing. The part of Buddy's 200×170 box that skins use.
+  const CROP = { x: 25, y: 30, w: 150, h: 138 };
+  function setup(canvas, scale, P) {
+    const dpr = window.devicePixelRatio || 1;
+    // a floating or very tall skin needs more headroom
+    const y = Math.min(CROP.y, B.BODY_TOP - P.top * B.S - P.float - 4), h = CROP.y + CROP.h - y;
+    const fit = scale * CROP.h / h, w = CROP.w * scale;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(CROP.h * scale * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(fit * dpr, 0, 0, fit * dpr, ((w - CROP.w * fit) / 2 - CROP.x * fit) * dpr, -y * fit * dpr);
+    return ctx;
+  }
+  const still = buddy => { buddy.st.t0 = performance.now() / 1000; buddy.st.nextBlink = Infinity; };
+
+  function paintCard(id) {
+    const c = cards[id];
+    if (!c.buddy) {
+      const P = prepare(id);
+      c.canvas = c.node.querySelector("canvas");
+      c.ctx = setup(c.canvas, 0.74, P);
+      c.buddy = B.makeBuddy(P);
+    }
+    still(c.buddy);
+    c.buddy.draw(c.ctx);
+  }
+
+  const seen = new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting) { paintCard(e.target.dataset.id); seen.unobserve(e.target); }
+  }, { root: $("gridWrap"), rootMargin: "120px" });
+
+  // ---- The big preview
+  let big = null, bigCtx = null, lines = [], line = 0, lineAt = 0, hovered = null, timer = null;
+  const script = at => {
+    const p = at % 9;
+    if (p > 1 && p < 2.8) return { arms: "wave", eyes: "happy" };
+    if (p > 6.2 && p < 7.2) return { body: "bounce", arms: "up", eyes: "happy", blush: true };
+    return {};
+  };
+  function say() {
+    $("bubble").textContent = lines.length ? lines[line++ % lines.length] : "";
+    if (big) big.st.talkUntil = performance.now() / 1000 + 1.4;
+    lineAt = performance.now();
+  }
+  function showPreview() {
+    const s = byId[sel];
+    if (!s) return;
+    const P = prepare(sel), own = (data[sel] || {}).lines || {};
+    lines = [...list(own.click), ...list(own.idle)].filter(l => typeof l === "string");
+    if (!lines.length) lines = ["Hi!"];
+    line = 0;
+    bigCtx = setup($("big"), 2.4, P);
+    big = B.makeBuddy(P, reduced.matches ? {} : { script });
+    if (reduced.matches) still(big);
+    say();
+    big.draw(bigCtx);
+    $("name").textContent = s.name;
+    $("chip").textContent = label(s.group);
+    $("chip").style.setProperty("--h", hue(s.group));
+    $("preview").style.setProperty("--h", hue(s.group));
+    showState();
+  }
+  function showState() {
+    const on = sel === worn;
+    $("wornNote").textContent = on ? "✓ Wearing it now" : "";
+    $("wear").disabled = on;
+    $("wear").textContent = on ? "Wearing it" : "Wear it";
+    $("fav").setAttribute("aria-pressed", favs.has(sel));
+    $("fav").textContent = favs.has(sel) ? "★" : "☆";
+    for (const id in cards) {
+      const c = cards[id].node;
+      c.classList.toggle("on", id === worn);
+      c.setAttribute("aria-selected", id === sel);
+      c.tabIndex = -1;
+    }
+    const focusable = cards[sel] && !cards[sel].node.hidden ? cards[sel] : cards[visible()[0]];
+    if (focusable) focusable.node.tabIndex = 0;
+  }
+
+  // ---- Animation: only the big preview and the hovered card, and only while showing.
+  function tick() {
+    if (!big) return;
+    if (performance.now() - lineAt > 4500) say();
+    big.draw(bigCtx);
+    if (hovered && cards[hovered].buddy) {
+      const c = cards[hovered];
+      c.buddy.st.nextBlink = Math.min(c.buddy.st.nextBlink, performance.now() / 1000 + 1.5);
+      c.buddy.draw(c.ctx);
+    }
+  }
+  function run() {
+    const want = !document.hidden && !reduced.matches;
+    if (want && !timer) timer = setInterval(tick, 1000 / 20);
+    else if (!want && timer) { clearInterval(timer); timer = null; }
+  }
+  document.addEventListener("visibilitychange", run);
+  reduced.addEventListener("change", () => { run(); showPreview(); });
+  function hover(id) {
+    const old = hovered;
+    hovered = id;
+    if (old && old !== id && cards[old].buddy) paintCard(old);
+    if (id) { if (!cards[id].buddy) paintCard(id); cards[id].buddy.st.t0 = performance.now() / 1000; }
+  }
+
+  // ---- Tabs, search and grid
+  const matches = (s, t) => (t === "all" || (t === "fav" ? favs.has(s.id) : s.group === t))
+    && (!query || (s.name + " " + s.id + " " + label(s.group)).toLowerCase().includes(query));
+  const visible = () => skins.filter(s => matches(s, tab)).map(s => s.id);
+
+  function buildTabs() {
+    const items = [["all", "All", 36], ["fav", "★ Favourites", 44], ...groups.map(g => [g, label(g), hue(g)])];
+    $("tabs").replaceChildren(...items.map(([key, text, h]) => {
+      const b = el("button", null, text);
+      b.type = "button"; b.dataset.tab = key; b.setAttribute("role", "tab"); b.style.setProperty("--h", h);
+      b.appendChild(el("b"));
+      b.onclick = () => { tab = key; filter(); $("gridWrap").scrollTop = 0; };
+      return b;
+    }));
+  }
+  function filter() {
+    for (const b of $("tabs").children) {
+      b.setAttribute("aria-selected", b.dataset.tab === tab);
+      b.lastChild.textContent = skins.filter(s => matches(s, b.dataset.tab)).length;
+    }
+    const ids = new Set(visible());
+    for (const id in cards) cards[id].node.hidden = !ids.has(id);
+    $("empty").style.display = ids.size ? "none" : "block";
+    $("empty").textContent = tab === "fav" && !query ? "No favourites yet. Tap a star on any skin to keep it here."
+      : "No skin matches that.";
+    showState();
+  }
+
+  function select(id, focus) {
+    if (!byId[id]) return;
+    const changed = id !== sel;
+    sel = id;
+    if (changed) showPreview(); else showState();
+    const n = cards[id].node;
+    if (!n.hidden) {
+      n.scrollIntoView({ block: "nearest" });
+      if (focus) n.focus({ preventScroll: true });
+    }
+  }
+  function wear(id) {
+    if (!byId[id] || id === worn) return;
+    worn = id;
+    post("pick", { id });
+    showState();
+    if (id === sel) { line = 0; say(); }
+  }
+  function toggleFav(id) {
+    if (favs.has(id)) favs.delete(id); else favs.add(id);
+    try { localStorage.setItem(FAV_KEY, JSON.stringify([...favs])); } catch (e) {}
+    const star = cards[id].node.querySelector(".star");
+    star.textContent = favs.has(id) ? "★" : "☆";
+    star.setAttribute("aria-pressed", favs.has(id));
+    filter();
+  }
+
+  for (const s of skins) {
+    const card = el("div", "card");
+    card.dataset.id = s.id;
+    card.setAttribute("role", "option");
+    card.setAttribute("aria-label", s.name + ", " + label(s.group));
+    card.style.setProperty("--h", hue(s.group));
+    const canvas = el("canvas");
+    canvas.width = 111; canvas.height = 102;
+    canvas.style.width = CROP.w * 0.74 + "px"; canvas.style.height = CROP.h * 0.74 + "px";
+    const star = el("button", "star", favs.has(s.id) ? "★" : "☆");
+    star.type = "button"; star.tabIndex = -1;
+    star.setAttribute("aria-label", "Favourite " + s.name);
+    star.setAttribute("aria-pressed", favs.has(s.id));
+    star.onclick = e => { e.stopPropagation(); toggleFav(s.id); };
+    star.ondblclick = e => e.stopPropagation();
+    card.append(canvas, el("span", "label", s.name), el("span", "worn", "Worn"), star);
+    card.onclick = () => select(s.id, true);
+    card.ondblclick = () => wear(s.id);
+    card.onmouseenter = () => hover(s.id);
+    card.onmouseleave = () => hover(null);
+    cards[s.id] = { node: card };
+    $("grid").appendChild(card);
+    seen.observe(card);
+  }
+
+  // ---- Controls and keys
+  $("total").textContent = skins.length + " looks";
+  $("search").oninput = () => { query = $("search").value.trim().toLowerCase(); filter(); $("gridWrap").scrollTop = 0; };
+  $("surprise").onclick = () => { followNext = true; post("surprise"); };
+  $("wear").onclick = () => wear(sel);
+  $("fav").onclick = () => { if (cards[sel]) toggleFav(sel); };
+  $("big").onclick = say;
+
+  const choices = list(I.choices);
+  function setShuffle(h) {
+    h = Number(h) || 0;
+    const items = [0, ...choices];
+    if (!items.includes(h)) items.push(h);
+    $("shuffle").replaceChildren(...items.map(n => {
+      const o = el("option", null, !n ? "Off" : n === 1 ? "Every hour" : n === 24 ? "Once a day" : "Every " + n + " hours");
+      o.value = n;
+      return o;
+    }));
+    $("shuffle").value = String(h);
+  }
+  $("shuffle").onchange = () => post("shuffle", { hours: Number($("shuffle").value) });
+
+  // How many cards sit on the first row, for up and down.
+  function columns(ids) {
+    const top = cards[ids[0]].node.offsetTop;
+    const n = ids.findIndex(id => cards[id].node.offsetTop !== top);
+    return n < 0 ? ids.length : n;
+  }
+  document.addEventListener("keydown", e => {
+    if (e.metaKey && e.key === "f") { e.preventDefault(); $("search").focus(); return; }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if ($("search").value) { $("search").value = ""; $("search").oninput(); } else post("close");
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target, typing = t === $("search");
+    if (t === $("shuffle")) return;
+    if (e.key === "Enter") {
+      if (t.tagName === "BUTTON") return; // the button does its own thing
+      e.preventDefault();
+      const ids = visible();
+      if (typing && !ids.includes(sel) && ids.length) select(ids[0]);
+      wear(sel);
+      return;
+    }
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: "up", ArrowDown: "down" }[e.key];
+    if (step === undefined || (typing && e.key !== "ArrowDown")) return;
+    e.preventDefault();
+    const ids = visible();
+    if (!ids.length) return;
+    let i = ids.indexOf(sel);
+    if (i < 0 || typing) i = Math.max(0, i);
+    else {
+      const d = step === "up" ? -columns(ids) : step === "down" ? columns(ids) : step;
+      i = Math.max(0, Math.min(ids.length - 1, i + d));
+    }
+    select(ids[i], true);
+  });
+
+  // Lua: what is worn, or how often it changes, is now this.
+  window.onState = state => {
+    if (!state) return;
+    if (state.shuffle !== undefined) setShuffle(state.shuffle);
+    if (state.current !== undefined && byId[state.current]) {
+      const changed = state.current !== worn;
+      worn = state.current;
+      if (followNext && changed) { followNext = false; select(worn, true); } else showState();
+    }
+  };
+
+  setShuffle(I.shuffle);
+  buildTabs();
+  filter();
+  showPreview();
+  run();
+  if (cards[sel]) { cards[sel].node.scrollIntoView({ block: "center" }); cards[sel].node.focus({ preventScroll: true }); }
+  post("ready");
+})();
+</script>
+</body>
+</html>

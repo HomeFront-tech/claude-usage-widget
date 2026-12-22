@@ -9,6 +9,7 @@
 -- elements to a plain table, which is much faster: S.canvas:canvasElements() reads them back.
 return function(dir, cfg, opts)
   opts = opts or {}
+  if cfg.christmas == nil then cfg.christmas = false end -- specs don't depend on today's date
   local S = { said = {}, errors = {}, personas = {}, mods = {}, buttons = { left = true }, idle = 0,
     settings = opts.settings or {}, chatVoice = {}, drafts = {}, awake = {}, hotkeys = {} }
   local clock = hs.timer.secondsSinceEpoch()
@@ -98,8 +99,8 @@ return function(dir, cfg, opts)
   -- (facts, learning, health) keep them in a scratch folder, not the running buddy's
   local data = (os.getenv("TMPDIR") or "/tmp/"):gsub("/$", "") .. "/buddy-sandbox-" .. hs.host.uuid()
   hs.fs.mkdir(data)
-  local real = { ["skins.lua"] = true, ["halloween.lua"] = true, ["skits.lua"] = true,
-    ["screen_position.lua"] = true, ["privacy.lua"] = true, ["personality.lua"] = true, ["setup.lua"] = true, ["voice.lua"] = true, ["speech.lua"] = true, ["providers.lua"] = true, ["keys.lua"] = true, ["usage_poll.lua"] = true, ["selection.lua"] = true, ["tile.lua"] = true,
+  local real = { ["skins.lua"] = true, ["halloween.lua"] = true, ["christmas.lua"] = true, ["skits.lua"] = true,
+    ["screen_position.lua"] = true, ["privacy.lua"] = true, ["personality.lua"] = true, ["setup.lua"] = true, ["voice.lua"] = true, ["speech.lua"] = true, ["providers.lua"] = true, ["keys.lua"] = true, ["usage_poll.lua"] = true, ["selection.lua"] = true, ["tile.lua"] = true, ["cc_status.lua"] = function(K) K.DIR = opts.sessions or data .. "/no-sessions" end, ["save.lua"] = true,
     ["facts.lua"] = function(K) return function() return K.new(data .. "/facts.json") end end,
     ["chatter.lua"] = function(K) return function(o) -- remembered pairs in the scratch folder, no wobble in the waits
       local c = {}

@@ -3,8 +3,10 @@
 -- Colours, files and drawing belong to the caller; this module has no Hammerspoon calls.
 
 local K = {}
-K.GROUPS = { "bats", "spider", "visitors", "movies" }
+K.GROUPS = { "bats", "spider", "visitors", "movies" } -- Halloween
+K.CHRISTMAS_GROUPS = { "pole", "snow", "cosy" }
 K.ANCHORS = { "top", "head", "face", "hand", "feet", "web", "spider" }
+K.CHRISTMAS_ANCHORS = { "tree" }
 
 local function set(list)
   local out = {}
@@ -14,6 +16,8 @@ end
 
 local GROUP = set(K.GROUPS)
 local ANCHOR = set(K.ANCHORS)
+for _, v in ipairs(K.CHRISTMAS_GROUPS) do GROUP[v] = true end
+for _, v in ipairs(K.CHRISTMAS_ANCHORS) do ANCHOR[v] = true end
 local BASE = set({ "body", "shade", "shine", "eye", "white", "grey", "dark", "red", "yellow", "gold", "brown", "blue", "pink" })
 local EASE = set({ "linear", "in", "out", "inout" })
 local ACTION = set({ "joy", "startle", "hop", "wave", "look", "stretch", "dance", "blush", "ponder", "talk",

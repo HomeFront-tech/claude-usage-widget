@@ -1,0 +1,27 @@
+{
+  "id": "sleigh-crossing",
+  "name": "Sleigh overhead",
+  "group": "pole",
+  "weight": 3,
+  "eveningWeight": 6,
+  "length": 9,
+  "sprites": {
+    "sleigh": {"pixel": 2, "colors": {"r": "#d9353b", "d": "#9e2530", "w": "#f7f7f7", "f": "#edc9aa", "y": "#ffd45c", "g": "#2f9e62", "e": "#1a1414", "k": "#2a2a33"}, "anims": {"fly": {"frames": [["............rr......", "...........rrrw.....", "...gg......www......", "..gggy....ffef......", ".ggyggg...wwwww.....", ".ggggggg.rwwwwr...rr", "rrggggggrrrwwrrr.rr.", "rrrrrrrrrrrrrrrrrr..", "rryyyyyyyyyyyyrrr...", ".dddddddddddddddd...", "...y........y.......", "yyyyyyyyyyyyyyyyyy.."]]}}},
+    "reindeer": {"pixel": 2, "colors": {"b": "#d9ad57", "B": "#9a6238", "e": "#1a1414", "n": "#ff4d4d"}, "anims": {"fly": {"fps": 4, "frames": [["......b.b..", ".......bb..", ".......BB..", ".......BeBn", "BBBBBBBBB..", "BBBBBBBB...", ".BBBBBBB...", ".B....B....", "B......B..."], ["......b.b..", ".......bb..", ".......BB..", ".......BeBn", "BBBBBBBBB..", "BBBBBBBB...", ".BBBBBBB...", "..B...B....", "..B..B....."]]}}}
+  },
+  "actors": [
+    {"sprite": "sleigh", "layer": "front", "keys": [{"t": 0.3, "x": -80, "y": 58, "anim": "fly"}, {"t": 4.1, "x": 240, "y": 46, "ease": "linear"}], "bob": {"amp": 2, "hz": 0.9}},
+    {"sprite": "reindeer", "layer": "front", "keys": [{"t": 0.3, "x": -43, "y": 54, "anim": "fly"}, {"t": 4.1, "x": 277, "y": 42, "ease": "linear"}], "bob": {"amp": 3, "hz": 0.9}},
+    {"sprite": "reindeer", "layer": "front", "keys": [{"t": 0.3, "x": -20, "y": 52, "anim": "fly"}, {"t": 4.1, "x": 300, "y": 40, "ease": "linear"}], "bob": {"amp": 3, "hz": 0.9}}
+  ],
+  "buddy": [
+    {"t": 0.4, "look": [20, 35], "for": 0.8},
+    {"t": 0.5, "action": "lookUp", "for": 2.6},
+    {"t": 1.2, "look": [100, 30], "for": 1},
+    {"t": 2.2, "look": [190, 30], "for": 1.4},
+    {"t": 3, "action": "wave", "for": 1.4},
+    {"t": 4.2, "say": ["Was that...? It was!", "Did you see that?!"]},
+    {"t": 4.3, "emit": {"glyphs": ["✦", "*"], "color": "#ffd45c", "count": 6, "from": "sky"}},
+    {"t": 6.4, "say": ["Safe flight!", "Watch the chimneys!"]}
+  ]
+}

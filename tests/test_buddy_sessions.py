@@ -83,6 +83,27 @@ class SessionsTest(unittest.TestCase):
 
     # --- finding sessions
 
+    def test_a_session_from_the_desktop_app_counts_when_it_has_a_terminal(self):
+        self.session(os.getpid(), "Resumed", entrypoint="claude-desktop")
+        with mock.patch.object(bs, "_tty_of", return_value="/dev/ttys001"):
+            self.assertEqual([s["name"] for s in bs.list_all()], ["Resumed"])
+        with mock.patch.object(bs, "_tty_of", return_value=None):
+            self.assertEqual(bs.list_all(), [])
+
+    def test_hands_off_sessions_are_listed_but_never_typed_into(self):
+        self.session(os.getpid(), "Deploy watch", tmux="ops-deploy:@0.%0")
+        for marks in (["deploy"], ["ops-"]):
+            self.config = {"hands_off": marks}
+            self.assertEqual(len(bs.list_all()), 1)
+            with mock.patch.object(bs, "Tmux") as tmux, self.assertRaisesRegex(bs.SessionError, "hands-off"):
+                bs.send(os.getpid(), "hello")
+            tmux.assert_not_called()
+
+    def test_the_sprite_on_a_wide_window_does_not_hide_the_prompt(self):
+        wide = "\n".join(["out", "─" * 100 + "    .---.", "❯ [Relayed] hello there" + " " * 60 + "( o o )", "─" * 100 + "    '---'", FOOTER])
+        self.assertTrue(bs.in_prompt(wide, "[Relayed] hello there"))
+        self.assertFalse(bs.in_prompt(wide, "something else entirely, not typed yet"))
+
     def test_lists_only_live_terminal_sessions(self):
         self.session(os.getpid(), "Auction hunt", status="busy")
         self.session(999999, "Stale file")

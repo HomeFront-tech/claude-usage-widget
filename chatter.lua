@@ -14,6 +14,7 @@
 -- Loading this does nothing; buddy.lua makes one with C.new(opts).
 
 local C = {}
+local save = dofile((debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or ".") .. "/save.lua")
 
 local REPEAT = 2400   -- seconds before a line may be said again
 local SETTLE = 3      -- seconds in a window before it counts as arriving there
@@ -288,10 +289,7 @@ function D:save(t)
   table.sort(ids, function(x, y) return (self.pairs[x].lastAt or 0) > (self.pairs[y].lastAt or 0) end)
   for i = MAX_PAIRS + 1, #ids do self.pairs[ids[i]] = nil end
   mkdirs(self.path:match("^(.*)/[^/]*$") or ".")
-  local f = io.open(self.path, "w")
-  if not f then return false end
-  f:write(hs.json.encode({ pairs = next(self.pairs) and self.pairs or hs.json.decode("{}") }))
-  f:close()
+  if not save(self.path, hs.json.encode({ pairs = next(self.pairs) and self.pairs or hs.json.decode("{}") })) then return false end
   self.dirty = false
   return true
 end
@@ -301,7 +299,10 @@ function D:wipe()
   self.said, self.marks = {}, 0
   self.cur, self.trail, self.left, self.wf = nil, {}, {}, nil
   self.pairs, self.dirty = {}, false
-  if self.path then os.remove(self.path) end
+  if self.path then
+    os.remove(self.path)
+    os.remove(self.path .. ".tmp")
+  end
 end
 
 -- opts: level ("chatty" | "normal" | "quiet"), ambient (base seconds of quiet before he pipes

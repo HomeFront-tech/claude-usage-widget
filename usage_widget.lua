@@ -293,6 +293,7 @@ local function strip(els, y)
       if v > 0 then
         local h = math.max(1.5, v / hi * STRIP_H)
         els[#els + 1] = { type = "rectangle", action = "fill", fillColor = i == #spark and C.ok or C.okDim,
+          fillGradient = "linear", fillGradientAngle = 90, fillGradientColors = i == #spark and M.SPARK_NOW or M.SPARK,
           roundedRectRadii = { xRadius = 1.5, yRadius = 1.5 },
           frame = { x = PAD + (i - 1) * slot + (slot - bar) / 2, y = y + STRIP_H - h, w = bar, h = h } }
       end
@@ -303,20 +304,42 @@ local function strip(els, y)
   return y + STRIP_H + 28
 end
 
+-- The same colour, darker (k < 1) or lighter.
+function M.shade(c, k)
+  return { red = math.min(1, c.red * k), green = math.min(1, c.green * k), blue = math.min(1, c.blue * k), alpha = c.alpha or 1 }
+end
+M.SPARK = { { hex = "#c9683f" }, { hex = "#8a3f22" } }     -- top, bottom
+M.SPARK_NOW = { { hex = "#f6b48a" }, { hex = "#d95926" } } -- this hour
+
+-- How much of a limit's window is over, from its reset time; nil when it isn't known.
+function M.passed(limit, now)
+  local size = limit.label == "Current session" and 5 * 3600 or tostring(limit.label):find("^Week") and 7 * 86400
+  local left = type(limit.resets_at) == "number" and limit.resets_at - now
+  if not size or not left or left <= 0 or left > size then return nil end
+  return 1 - left / size
+end
+
 -- One limit: label and figure, a bar, then the reset line. Returns the next y.
-local function row(els, y, label, figure, pct, color, sub)
+-- passed: how much of its window is over (0-1), drawn as a mark on the bar.
+local function row(els, y, label, figure, pct, color, sub, passed)
   local bw = W - 2 * PAD
   local number = txt(figure, 13, color, "right", true)
   local nw = math.min(bw * 0.6, math.ceil(hs.drawing.getTextDrawingSize(number).w) + 2)
   els[#els + 1] = { type = "text", text = txt(label, 12, C.text), frame = { x = PAD, y = y, w = bw - nw - 8, h = 18 } }
   els[#els + 1] = { type = "text", text = number, frame = { x = W - PAD - nw, y = y - 1, w = nw, h = 18 } }
-  local bar = { type = "rectangle", action = "fill", roundedRectRadii = { xRadius = 3, yRadius = 3 } }
+  local bar = { type = "rectangle", action = "fill", roundedRectRadii = { xRadius = 4, yRadius = 4 } }
   els[#els + 1] = hs.fnutils.copy(bar)
-  els[#els].fillColor, els[#els].frame = C.track, { x = PAD, y = y + 20, w = bw, h = 6 }
+  els[#els].fillColor, els[#els].frame = C.track, { x = PAD, y = y + 20, w = bw, h = 8 }
   local fill = math.max(0, math.min(1, pct / 100)) * bw
   if fill > 0 then
     els[#els + 1] = hs.fnutils.copy(bar)
-    els[#els].fillColor, els[#els].frame = color, { x = PAD, y = y + 20, w = math.max(fill, 6), h = 6 }
+    els[#els].fillColor, els[#els].frame = color, { x = PAD, y = y + 20, w = math.max(fill, 8), h = 8 }
+    els[#els].fillGradient, els[#els].fillGradientAngle = "linear", 0
+    els[#els].fillGradientColors = { M.shade(color, 0.72), M.shade(color, 1.1) }
+  end
+  if passed then
+    els[#els + 1] = { type = "rectangle", action = "strokeAndFill", fillColor = C.text, strokeColor = C.bg, strokeWidth = 1,
+      frame = { x = PAD + math.max(0, math.min(1, passed)) * (bw - 2), y = y + 17.5, w = 3, h = 13 } }
   end
   els[#els + 1] = { type = "text", text = txt(sub, 11, C.dim), frame = { x = PAD, y = y + 30, w = bw, h = 16 } }
   return y + 56
@@ -836,7 +859,7 @@ local function claudeSection(els, now)
   y = buddyRow(els, y)
   if data then
     for _, it in ipairs(P.visible(data, S.providers.claude.hide)) do -- limits, then credits
-      y = row(els, y, it.label, P.figure(it), it.pct, stale and C.dim or barColor(it.pct, it.severity), resetText(it.resets_at, now))
+      y = row(els, y, it.label, P.figure(it), it.pct, stale and C.dim or barColor(it.pct, it.severity), resetText(it.resets_at, now), not stale and M.passed(it, now) or nil)
     end
     y = valueRow(els, y, now)
     local parts = {}
@@ -868,7 +891,9 @@ end
 function M.elements(now)
   now = now or os.time()
   local bg = {
-    type = "rectangle", action = "strokeAndFill", fillColor = C.bg, strokeColor = C.edge, strokeWidth = 1,
+    type = "rectangle", action = "strokeAndFill", fillColor = C.bg, strokeColor = { hex = "#6b4a3a" }, strokeWidth = 1,
+    fillGradient = "linear", fillGradientAngle = 90,
+    fillGradientColors = { { hex = "#43291f" }, { hex = "#231d1a" }, { hex = "#1a1816" } }, -- top, middle, bottom
     roundedRectRadii = { xRadius = UI.radius.panel, yRadius = UI.radius.panel }, frame = { x = 0.5, y = 0.5, w = W - 1, h = 0 },
   }
   local els = { bg }
@@ -1021,7 +1046,20 @@ end
 local function refresh()
   if task and task:isRunning() then return end
   if os.time() < waitUntil then return end -- the API asked us to slow down
-  task = hs.task.new(PYTHON, function(_, out)
+  -- A check that never ends must not hold up every later one: this one is given up on.
+  local mine
+  if M.checkGuard then M.checkGuard:stop() end
+  M.checkGuard = hs.timer.doAfter(60, function()
+    if task ~= mine then return end
+    task = nil
+    pcall(function() mine:terminate() end)
+    lastError = "Usage check timed out"
+    render()
+  end)
+  mine = hs.task.new(PYTHON, function(_, out)
+    if task ~= mine then return end -- given up on already
+    M.checkGuard:stop()
+    task = nil
     local ok, res = pcall(hs.json.decode, out or "")
     if ok and type(res) == "table" and res.ok then
       data, lastError = res, nil
@@ -1032,12 +1070,17 @@ local function refresh()
     else
       lastError = (ok and type(res) == "table" and res.error) or "Usage check failed"
       if ok and type(res) == "table" and res.retry_after then
-        waitUntil = os.time() + Poll.retryDelay(res.retry_after)
+        waitUntil = os.time() + math.min(3600, Poll.retryDelay(res.retry_after)) -- then one careful try an hour
       end
     end
     render()
   end, { "-I", FETCH })
-  task:start()
+  task = mine
+  if not mine or not mine:start() then
+    M.checkGuard:stop()
+    task, lastError = nil, "Usage check could not start"
+    render()
+  end
 end
 
 -- Token tallies from Claude Code's own logs (bin/claude-tokens; quick after the first run).
@@ -1096,14 +1139,28 @@ local function scanTokens()
 end
 M.scanTokens = scanTokens
 
--- Open the usage chart window (demo = made-up data, for trying it out).
-function M.chart(demo)
-  M.demoValue(demo)
-  render()
+local function chartOpts(demo)
   M.chartWin = M.chartWin or dofile(DIR .. "/chart.lua")
-  M.chartWin.open({ dir = DIR, history = HIST, tokens = TOKENS, billing = HIST_DIR .. "/billing.json", current = data, demo = demo,
-                    importHistory = IMPORT_HISTORY, cadence = claudeRefresh() })
-  scanTokens()
+  return { dir = DIR, history = HIST, tokens = TOKENS, billing = HIST_DIR .. "/billing.json", current = data, demo = demo,
+           importHistory = IMPORT_HISTORY, cadence = claudeRefresh() }
+end
+
+-- Open the usage chart window (demo = made-up data, for trying it out). The window first: the
+-- card's redraw and the token scan can follow it.
+function M.chart(demo)
+  local opts = chartOpts(demo)
+  M.chartWin.open(opts)
+  M.demoValue(demo)
+  M.chartAfter = hs.timer.doAfter(0.05, function()
+    render()
+    scanTokens()
+  end)
+end
+
+-- Load the chart out of sight, so the first click finds it ready.
+function M.prepareChart()
+  local opts = chartOpts(false)
+  M.chartWin.prepare(opts)
 end
 
 -- Keep the preferred spot for reconnecting displays; only explicit moves save it.
@@ -1230,6 +1287,7 @@ function M.start()
     M.fetchTimer = hs.timer.doEvery(claudeRefresh(), refresh)
     scanTokens()
     M.tokenTimer = hs.timer.doEvery(claudeRefresh(), scanTokens)
+    if CFG.chart_ready ~= false then M.prepareTimer = hs.timer.doAfter(8, M.prepareChart) end
   end
   local ids = {}
   for _, id in ipairs(S.order) do

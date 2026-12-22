@@ -1,0 +1,11 @@
+#!/bin/sh
+# Open Claude Buddy.app if it isn't running. launchd runs this every few minutes when config.lua
+# has keep_running = true (keepalive.lua makes the job). Quit in Buddy's own menu leaves a note
+# (the third argument) and he stays shut until he's opened again.
+# Usage: buddy-keepalive <app path> <bundle id> <note>
+app=$1 id=$2 note=$3
+[ -d "$app" ] || exit 0                       # trashed, or its disk isn't here
+[ -e "$note" ] && exit 0
+# a fixed-string match on the whole command column: the path may hold spaces or dots
+/bin/ps -axww -o command= | /usr/bin/awk -v p="$app/Contents/MacOS/" 'index($0, p) == 1 { hit = 1 } END { exit !hit }' && exit 0
+exec ${BUDDY_OPEN:-/usr/bin/open} -g -b "$id"

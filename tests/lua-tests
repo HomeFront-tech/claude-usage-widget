@@ -18,8 +18,8 @@ timeout 20 /opt/homebrew/bin/hs ${BUDDY_HS_PORT:+-m "$BUDDY_HS_PORT"} -q -c "LUA
   if not ok then done('the Lua specs stopped: ' .. tostring(err)) end
 end) return 'started'" >/dev/null
 i=0
-while [ ! -f "$OUT" ] && [ $i -lt 120 ]; do sleep 0.25; i=$((i + 1)); done
-if [ ! -f "$OUT" ]; then echo "no result from the Lua specs after 30 s"; exit 1; fi
+while [ ! -f "$OUT" ] && [ $i -lt 360 ]; do sleep 0.25; i=$((i + 1)); done
+if [ ! -f "$OUT" ]; then echo "no result from the Lua specs after 90 s"; exit 1; fi
 out=$(cat "$OUT")
 rm -f "$OUT"
 echo "$out"

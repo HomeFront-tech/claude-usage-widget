@@ -106,6 +106,7 @@ function MB.start(opts)
     updateTitle = function() return U.updater and U.updater.menuTitle() end,
     -- a normal quit, so the voice helper and the other children are stopped on the way out
     quit = function()
+      if BuddyKeepalive then BuddyKeepalive.stayQuit(App.selfId()) end
       MB.quitTimer = hs.timer.doAfter(0.1, function()
         local me = hs.application.applicationForPID(hs.processInfo.processID)
         if me then me:kill() else os.exit(0) end

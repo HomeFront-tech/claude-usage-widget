@@ -1,0 +1,232 @@
+{
+ "tree": {
+  "pixel": 3,
+  "colors": {
+   "Y": "#ffd45c",
+   "G": "#2e8b4f",
+   "g": "#45a864",
+   "d": "#1f6b3c",
+   "r": "#e5484d",
+   "y": "#ffd45c",
+   "b": "#5cb8ff",
+   "p": "#ff8fc4",
+   "w": "#fff6d5",
+   "T": "#7a4f30",
+   "R": "#b8363b"
+  },
+  "anims": {
+   "idle": {
+    "fps": 1,
+    "frames": [
+     [
+      ".......Y.......",
+      "......YYY......",
+      ".......Y.......",
+      "......gGd......",
+      ".....gGwGd.....",
+      "....gyGGGGd....",
+      "...ddddddbdd...",
+      "....gGGGGGd....",
+      "...gGGwGGGGd...",
+      "..gGbGGGGrGGd..",
+      ".ddddddwdddddd.",
+      "...gGGGGGGGd...",
+      "..gGGrGGGGpGd..",
+      ".gGwGGGGbGGGGd.",
+      "dddddddddddrddd",
+      "......TTT......",
+      "......TTT......",
+      "....RRRRRRR....",
+      ".....RRRRR....."
+     ],
+     [
+      ".......Y.......",
+      "......YYY......",
+      ".......Y.......",
+      "......gGd......",
+      ".....gGrGd.....",
+      "....gyGGGGd....",
+      "...ddddddwdd...",
+      "....gGGGGGd....",
+      "...gGGpGGGGd...",
+      "..gGwGGGGrGGd..",
+      ".ddddddydddddd.",
+      "...gGGGGGGGd...",
+      "..gGGrGGGGwGd..",
+      ".gGyGGGGbGGGGd.",
+      "dddddddddddwddd",
+      "......TTT......",
+      "......TTT......",
+      "....RRRRRRR....",
+      ".....RRRRR....."
+     ]
+    ]
+   }
+  }
+ },
+ "gifts": {
+  "pixel": 2,
+  "colors": {
+   "r": "#d9454b",
+   "y": "#ffd45c",
+   "g": "#2f9e62",
+   "w": "#f7f7f7",
+   "b": "#3f7fd0"
+  },
+  "anims": {
+   "idle": {
+    "frames": [
+     [
+      "....y.y.....",
+      ".....y......",
+      "...rryrr....",
+      "...rryrr.w.w",
+      "...yyyyy..w.",
+      "...rryrrbbwb",
+      "ggwggyrrbbwb",
+      "ggwggrrrwwww",
+      "wwwwwrrrbbwb",
+      "ggwggrrrbbwb"
+     ]
+    ]
+   }
+  }
+ },
+ "stocking": {
+  "pixel": 3,
+  "colors": {
+   "w": "#f7f7f7",
+   "r": "#d9454b",
+   "g": "#2f9e62",
+   "y": "#ffd45c"
+  },
+  "anims": {
+   "idle": {
+    "frames": [
+     [
+      "..y...",
+      "wwwww.",
+      "wwwww.",
+      ".rrrr.",
+      ".gggg.",
+      ".rrrr.",
+      ".rrrrr",
+      ".wwrrr",
+      "..wrr."
+     ]
+    ]
+   }
+  }
+ },
+ "parcel": {
+  "pixel": 3,
+  "colors": {
+   "r": "#d9454b",
+   "y": "#ffd45c",
+   "s": "#a8343a"
+  },
+  "anims": {
+   "idle": {
+    "frames": [
+     [
+      "..yy.yy..",
+      "...yyy...",
+      "rrrryrrrs",
+      "yyyyyyyyy",
+      "rrrryrrrs",
+      "rrrryrrrs",
+      "rrrryrrrs",
+      "sssyysssy"
+     ]
+    ]
+   },
+   "open": {
+    "frames": [
+     [
+      "y.......y",
+      ".r..y..r.",
+      "..r.y.r..",
+      "rrrryrrrs",
+      "yyyyyyyyy",
+      "rrrryrrrs",
+      "rrrryrrrs",
+      "sssyyssss"
+     ]
+    ]
+   }
+  }
+ },
+ "puff": {
+  "pixel": 3,
+  "colors": {
+   "o": "#f4f8ffdd"
+  },
+  "anims": {
+   "poof": {
+    "fps": 6,
+    "frames": [
+     [
+      "..ooo..",
+      ".ooooo.",
+      "ooooooo",
+      "ooo.ooo",
+      "ooooooo",
+      ".ooooo.",
+      "..ooo.."
+     ],
+     [
+      "..o.o..",
+      ".ooooo.",
+      "oo.o.oo",
+      ".ooooo.",
+      "oo.o.oo",
+      ".ooooo.",
+      "..o.o.."
+     ]
+    ]
+   }
+  }
+ },
+ "snowball": {
+  "pixel": 3,
+  "colors": {
+   "w": "#ffffff",
+   "s": "#c4d4ea"
+  },
+  "anims": {
+   "idle": {
+    "frames": [
+     [
+      ".ww.",
+      "wwww",
+      "wwws",
+      ".ss."
+     ]
+    ]
+   }
+  }
+ },
+ "splat": {
+  "pixel": 3,
+  "colors": {
+   "w": "#ffffff",
+   "s": "#c4d4ea"
+  },
+  "anims": {
+   "poof": {
+    "fps": 3,
+    "frames": [
+     [
+      "w...w...w",
+      ".w.www.w.",
+      "..wwwww..",
+      "wwwwswwww",
+      "..wwwww..",
+      ".w.www.w.",
+      "w...w...w"
+     ]
+    ]
+   }
+  }
+ }
+}

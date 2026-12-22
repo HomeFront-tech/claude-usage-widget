@@ -43,14 +43,14 @@ EFFORT_WORDS = {"low": "low", "lo": "low", "minimal": "low", "lowest": "low", "m
                 "xhigh": "xhigh", "x high": "xhigh", "extra high": "xhigh", "very high": "xhigh", "max": "max",
                 "maximum": "max", "highest": "max"}
 # The newest Claude model of each family, which a family name alone means, as Claude Code calls it.
-MODELS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5",
+MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5",
           "fable": "claude-fable-5-2"}
 # Every model a session can be asked for by name and version, and how each one reads (bin/claude-tokens
 # PRICES has the same list). The bare aliases only read right for tasks that were started with one.
 MODEL_NAMES = {"claude-fable-5-2": "Fable 5.2", "claude-fable-5-1": "Fable 5.1", "claude-fable-5": "Fable 5",
-               "claude-opus-5-5": "Opus 5.5", "claude-opus-5": "Opus 5", "claude-opus-4-8": "Opus 4.8",
+               "claude-opus-5-6": "Opus 5.6", "claude-opus-5-5": "Opus 5.5", "claude-opus-5": "Opus 5", "claude-opus-4-8": "Opus 4.8",
                "claude-opus-4-7": "Opus 4.7", "claude-opus-4-6": "Opus 4.6", "claude-opus-4-5": "Opus 4.5",
-               "claude-sonnet-5-5": "Sonnet 5.5", "claude-sonnet-5": "Sonnet 5", "claude-sonnet-4-6": "Sonnet 4.6",
+               "claude-sonnet-5-6": "Sonnet 5.6", "claude-sonnet-5-5": "Sonnet 5.5", "claude-sonnet-5": "Sonnet 5", "claude-sonnet-4-6": "Sonnet 4.6",
                "claude-sonnet-4-5": "Sonnet 4.5", "claude-haiku-5-5": "Haiku 5.5", "claude-haiku-4-5": "Haiku 4.5",
                "opus": "Opus", "sonnet": "Sonnet", "haiku": "Haiku", "fable": "Fable"}
 # Words that can follow a model's name without making it another model: "Opus 4.7 please", "Sonnet at medium".
@@ -77,7 +77,8 @@ PERMIT_WAIT = 570
 PERMIT_MARGIN = 15  # stop taking taps before the hook's own deadline
 PERMIT_CHARS = 3500
 CLOSE_PERMITS = ("PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SessionEnd")
-QUIET = ("idle_prompt", "auth_success")  # notifications that aren't a question for the owner
+# The notifications that are a question for the owner; the rest only tell (a limit reset, an agent finished).
+ASKS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input")
 # Every Buddy task session gets these denies, merged by Claude Code with all settings sources.
 # File rules match built-in tools; Bash commands such as cat are not covered.
 TASK_DENY_BASH = (
@@ -94,7 +95,7 @@ TASK_DENY_PATHS = ("~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/Library/Keychains
                    "~/.codex/auth.json", "~/.claude/.credentials.json", "~/.config/gh/hosts.yml",
                    "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/.docker/config.json",
                    "~/.kube/config", "~/.local/share/opencode/auth.json", "~/.config/github-copilot/**",
-                   "~/.claude.json")
+                   "~/.claude.json", "~/.claude/sessions/*.key")
 
 
 class TaskError(Exception):
@@ -542,6 +543,13 @@ def send(task_id: str, text: str) -> dict:
     check_prompt()
     target = reply_pane(task)
     buffer = "buddy-send-" + task_id
+    def check_screen():
+        # Folder trust, a usage limit menu or a question younger than its notification: Return would answer it.
+        import buddy_sessions  # it imports this module
+        shown = tmux("capture-pane", "-p", "-t", target)
+        if shown.returncode == 0 and buddy_sessions.asking(shown.stdout):
+            raise TaskError("It's showing a question. Answer that first, in the Claude app or its window.")
+    check_screen()
     steps = [(("load-buffer", "-b", buffer, "-"), text),
              (("paste-buffer", "-p", "-d", "-b", buffer, "-t", target), None)]
     for args, given in steps:
@@ -551,6 +559,7 @@ def send(task_id: str, text: str) -> dict:
             raise TaskError("Couldn't type into that session.")
     time.sleep(0.3)  # let the paste land before Enter sends it
     check_prompt()  # a permission question may have arrived while the paste landed
+    check_screen()
     check_foreground(task, target)
     if tmux("send-keys", "-t", target, "Enter").returncode:
         raise TaskError("Couldn't type into that session.")
@@ -627,7 +636,9 @@ def hook(task_id: str, payload: dict) -> None:
     with edit(task_id) as task:
         if task.get("state") == "ended":
             return
-        if name in CLOSE_PERMITS:
+        # The main turn stopped but its background agents go on: not done yet, and their questions stay open.
+        busy = name == "Stop" and bool(payload.get("background_tasks"))
+        if name in CLOSE_PERMITS and not busy:
             fingerprint = permit_fingerprint(payload) if name in ("PostToolUse", "PostToolUseFailure") else None
             close_permits(task, "Answered on the Mac", fingerprint)
         if payload.get("session_id"):
@@ -639,11 +650,14 @@ def hook(task_id: str, payload: dict) -> None:
             if task.get("state") == "asking":
                 task["state"] = "working"
         elif name == "Notification":
-            if payload.get("notification_type") in QUIET:
+            kind = payload.get("notification_type")
+            if kind and kind not in ASKS:  # an old Claude Code sends no type: hear it out
                 return
             task["state"] = "asking"
             if payload.get("notification_type") != "permission_prompt" or not task.get("open_permits"):
                 event(task_id, "asking", str(payload.get("message") or "It needs your answer."))
+        elif busy:
+            task["state"] = "working"
         elif name == "Stop":
             said = payload.get("last_assistant_message")
             if not isinstance(said, str) or not said.strip():
@@ -651,7 +665,10 @@ def hook(task_id: str, payload: dict) -> None:
             task["state"], task["last"] = "waiting", said[:500]
             event(task_id, "done", said)
         elif name == "SessionEnd":
-            end(task)
+            if payload.get("reason") in ("clear", "resume"):  # another conversation in the same window
+                task["state"] = "waiting"
+            else:
+                end(task)
         if task.get("open_permits") and task.get("state") != "ended":
             task["state"] = "asking"
 
@@ -678,8 +695,12 @@ def permit_detail(payload: dict) -> str:
     tool = str(payload.get("tool_name") or "Tool")
     args = payload.get("tool_input")
     args = args if isinstance(args, dict) else {}
-    if tool == "Bash" and set(args) == {"command"}:
-        detail = str(args.get("command") or tool).replace("\\", "\\\\")
+    if tool == "Bash" and isinstance(args.get("command"), str) and args["command"]:
+        detail = args["command"].replace("\\", "\\\\")
+        rest = {k: v for k, v in args.items() if k != "command"}
+        if rest:  # nothing is left out: a timeout or an unsandboxed run changes what a yes means
+            # On a line of its own: line breaks in the command are escaped, so it can't imitate this one.
+            return permit_clean(detail) + "\nalso: " + permit_json(rest)
     elif tool.startswith("mcp__"):
         detail = tool[5:].replace("__", " / ", 1) + ": " + permit_json(args)
     else:

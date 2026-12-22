@@ -447,16 +447,28 @@ function V.turns(opts)
     -- (And it's checked against what he was saying then: its end can come after his next
     -- message has started.)
     local talking = self.speaking or t - self.spokeAt < 1.5
-    local from, to -- how far through his message he was while this was being said
-    if self.sayingAt and (self.sayingSecs or 0) > 0 then
-      local slack = 2.5 + 0.15 * self.sayingSecs -- he doesn't speak at an even pace
-      from = ((startAt[utt] or t - 6) - self.sayingAt - slack) / self.sayingSecs
-      to = (t - self.sayingAt + slack) / self.sayingSecs
+    -- Was he saying these words about then? text played for secs from at; a few words only
+    -- count where he had got to.
+    local function echoOfPiece(text, at, secs)
+      local from, to -- how far through it he was while this was being said
+      if at and (secs or 0) > 0 then
+        local slack = 2.5 + 0.15 * secs -- he doesn't speak at an even pace
+        from = ((startAt[utt] or t - 6) - at - slack) / secs
+        to = (t - at + slack) / secs
+      end
+      return V.isEcho(said, text, from, to)
+    end
+    local function hisWords()
+      local _, gaps = normalized(said):gsub(" ", "")
+      if gaps >= 3 and V.isEcho(said, self.whole or self.saying) then return true end
+      local before = self.before
+      return echoOfPiece(self.saying, self.sayingAt, self.sayingSecs)
+        or (before and echoOfPiece(before.text, before.at, before.secs)) or false
     end
     -- said after he'd finished: not his voice (an echo can't start once the sound has stopped)
     local after = not self.speaking and not u.echo and startAt[utt] and startAt[utt] > self.spokeAt + 0.3
     if (talking or u.echo) and not u.real and not after
-        and (V.isEcho(said, self.saying, from, to) or (u.echo and V.isEcho(said, u.echoOf))) then
+        and (hisWords() or (u.echo and V.isEcho(said, u.echoOf))) then
       -- His voice coming back never stops at a word or three while he carries on talking: it
       -- would run on with his next words. So a short utterance that ended (a pause at the
       -- microphone) while he talked right through that pause was you: "yes", said over his
@@ -466,7 +478,7 @@ function V.turns(opts)
       local yours = ev.ev == "end" and not ev.split and spaces < 3 and self.speaking
         and (self.talkSince or t) <= t - pause - 0.5
       if not yours then
-        if not u.echo then u.echo, u.echoOf = true, self.saying end
+        if not u.echo then u.echo, u.echoOf = true, self.whole or self.saying end
         if ev.ev == "end" then forget() end
         return actions
       end
@@ -806,6 +818,7 @@ local function event(ev)
   if type(ev) ~= "table" or type(ev.ev) ~= "string" then return end
   if ev.ev == "ready" then
     V.ready = true
+    V.launchedAt, V.waitingSince, V.lateReady, V.noReady = nil, nil, nil, nil
     command({ cmd = "listen", on = listening() })
     deliverPending()
   elseif ev.ev == "note" then -- the helper put something right by itself: for the console
@@ -822,7 +835,13 @@ local function event(ev)
     end
   end
   if V.turn then
-    if ev.ev == "speaking" then V.turn.saying = V.speeches and V.speeches[ev.id] and V.speeches[ev.id].text end
+    if ev.ev == "speaking" then
+      local item, turn = V.speeches and V.speeches[ev.id], V.turn
+      local whole = item and item.whole
+      -- the piece before stays in mind: its echo can end after this one has started
+      turn.before = whole and whole == turn.whole and { text = turn.saying, at = turn.sayingAt, secs = turn.sayingSecs } or nil
+      turn.saying, turn.whole = item and item.text, whole
+    end
     runActions(V.turn:event(ev, now()))
   end
   if ev.ev == "speaking" then
@@ -986,7 +1005,8 @@ launch = function(generation)
     trouble("Voice helper couldn't start.")
     return
   end
-  V.task = task
+  V.task, V.launchedAt = task, now()
+  V.launch = function() launch(generation) end
   hs.settings.set(V.pidKey, task:pid())
   owned[task:pid()] = V
 end
@@ -1013,6 +1033,7 @@ function V.start(opts)
   V.pauses = V.pauses or {}
   V.speeches = {}
   V.exits = {}
+  V.launchedAt, V.waitingSince, V.lateReady, V.noReady = nil, nil, nil, nil
   V.voiceTurn = false
   if not needed(V.settings()) then return V end
   V.active = true
@@ -1049,6 +1070,7 @@ function V.stop()
   V.generation = (V.generation or 0) + 1
   V.renderSerial = (V.renderSerial or 0) + 1
   V.active, V.ready = false, false
+  V.launchedAt, V.waitingSince, V.lateReady = nil, nil, nil
   clearTimer("tickTimer")
   clearTimer("restartTimer")
   clearTimer("inputTimer")
@@ -1183,6 +1205,10 @@ V.maxWait, V.maxWaiting, V.stuckAfter, V.renderLimit = 180, 8, 10, 180
 -- Then he says so once, shows his lines without a sound, and tries one again every
 -- V.audioRetry seconds, so the line doesn't crawl at one bubble per V.startLimit.
 V.startLimit, V.audioRetry = 20, 60
+-- V.readyLimit: seconds a helper gets to say "ready" (the first one may be fetching Apple's
+-- dictation files) before it's stopped and started once more. Lines don't wait that long:
+-- after V.startLimit they show without a sound until it's ready.
+V.readyLimit = 180
 
 local function busyLine()
   return V.msg ~= nil or V.currentId ~= nil or V.pending ~= nil or (V.waiting ~= nil and V.waiting[1] ~= nil)
@@ -1237,12 +1263,16 @@ function V.speak(text, kind, cb, opts)
     allowed = false
     V.quiet(kind, text, "a brain dump is on")
   end
+  if allowed and V.lateReady then
+    allowed = false
+    V.quiet(kind, text, "the voice helper isn't ready")
+  end
   if allowed and V.audioStuck and now() - V.audioStuck < V.audioRetry then
     allowed = false
     V.quiet(kind, text, "the Mac's sound isn't answering")
   end
   if not allowed then
-    if V.isDumping() or V.audioStuck then -- said why above
+    if V.isDumping() or V.audioStuck or V.lateReady then -- said why above
     elseif kind == "answer" and (s.answers or V.live) then -- an answer they expected to hear
       V.quiet(kind, text, busy and "another app has the microphone" or "quiet for an hour is on")
     end
@@ -1281,6 +1311,7 @@ function V.read(text, cb)
   if V.audioStuck and now() - V.audioStuck < V.audioRetry then
     return false, "This Mac's sound isn't answering right now."
   end
+  if V.lateReady then return false, "My voice is still starting up." end
   if #spoken > V.readMax then
     local head = spoken:sub(1, V.readMax)
     spoken = head:match("^(.*[%.%!%?])%s") or head:match("^(.*)%s") or head
@@ -1355,10 +1386,53 @@ function V.clearWaiting()
   for _, item in ipairs(waiting) do call(item.cb, "onSkip", true) end
 end
 
+-- The helper hasn't said "ready". Nothing waits on it: what's in line shows without a
+-- sound. Past V.readyLimit it's stopped and started again, once; then voice stays off
+-- until the next start, and he says so.
+local function checkReady()
+  if V.ready then return end
+  if V.pending and not V.lateReady then
+    V.waitingSince = V.waitingSince or now()
+    if now() - V.waitingSince > V.startLimit then
+      V.lateReady = true
+      print("ClaudeBuddy voice: the helper isn't ready, showing lines without a sound")
+      local msg = V.msg
+      if msg and not msg.ended then
+        msg.ended = true
+        call(msg.cb, "onSkip", false)
+      end
+      V.clearWaiting()
+      V.renderSerial = (V.renderSerial or 0) + 1
+      V.renderKind = nil
+      V.flushQueue()
+    end
+  end
+  if not (V.task and V.launchedAt and now() - V.launchedAt > V.readyLimit) then return end
+  local task = V.task
+  V.task, V.launchedAt = nil, nil -- its exit is nobody's business now
+  owned[task:pid()] = nil
+  if tonumber(hs.settings.get(V.pidKey)) == task:pid() then hs.settings.set(V.pidKey, nil) end
+  if task:isRunning() then task:terminate() end
+  V.noReady = (V.noReady or 0) + 1
+  print("ClaudeBuddy voice: the helper never said it was ready")
+  if V.noReady >= 2 then
+    V.lateReady = nil
+    abandon()
+    trouble("My voice helper never got ready, so I've stopped trying. Turn voice off and on to try again.")
+    return
+  end
+  V.lateReady = true
+  V.restartTimer = hs.timer.doAfter(2, function()
+    V.restartTimer = nil
+    V.launch()
+  end)
+end
+
 -- The helper always says when a speech ends, but if it ever doesn't, the line would stop
 -- for good: a speech well past its length counts as over. Likewise a render that hangs with
 -- nothing playing: after V.renderLimit seconds the message is dropped.
 function V.checkStuck()
+  checkReady()
   local msg = V.msg
   if msg and msg.render and msg.renderAt and not V.currentId and not V.pending
       and now() - msg.renderAt > V.renderLimit then
@@ -1433,10 +1507,9 @@ startMessage = function(item)
       end
       if path then
         V.nextId = (V.nextId or 0) + 1
-        -- every piece is echo-checked against the whole message: an echo of one piece can
-        -- end after the next has started
+        -- text: this piece, to place an echo in time; whole: the message it's part of
         local item = { id = V.nextId, file = path, kind = kind, cb = partCb,
-          turnToken = token, text = spoken, msg = msg, last = last }
+          turnToken = token, text = pieces[i], whole = spoken, msg = msg, last = last }
         -- never sent over one that's playing: the helper would cut it off
         if V.currentId or V.pending then
           msg.queue[#msg.queue + 1] = item

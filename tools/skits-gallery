@@ -1,5 +1,6 @@
 #!/bin/sh
 # Open the skits gallery in Chrome. New or changed skits appear by themselves.
+# `tools/skits-gallery christmas` shows skits/christmas/ instead.
 # It serves only skits/, skins/ and the gallery page from a scratch folder.
 # Stop the server with: tools/skits-gallery stop
 set -eu
@@ -7,6 +8,7 @@ cd "$(dirname "$0")/.."
 port=8743
 dir="${TMPDIR:-/tmp}/buddy-skits-gallery"
 url="http://127.0.0.1:$port/tools/skits.html"
+if [ "${1:-}" = christmas ]; then url="$url?season=christmas"; fi
 if [ "${1:-}" = stop ]; then
   pid=$(cat "$dir/pid" 2>/dev/null || true)
   # Only stop it if that pid is still our server.

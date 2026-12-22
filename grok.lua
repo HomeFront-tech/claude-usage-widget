@@ -37,7 +37,7 @@ end
 function G.wrap(text, marker)
   local o = G.owner
   return string.format("[buddy:%s] From Buddy, the Claude that lives on %s's Mac. %s asks:\n%s\n"
-    .. "(Need Claude Opus 5.5 for this? On %s's Mac run: %s ask \"<your request>\". It reads and thinks freely; "
+    .. "(Need Claude Opus 5.6 for this? On %s's Mac run: %s ask \"<your request>\". It reads and thinks freely; "
     .. "anything that changes files, runs commands or sends something waits for %s's OK. Daily cap applies. "
     .. "Long jobs: add --async, then %s result <id>.)", marker, o, o, text, o, OPUS, o, OPUS)
 end

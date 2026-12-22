@@ -1,0 +1,140 @@
+{
+ "id": "santa",
+ "name": "Santa Claude",
+ "group": "christmas",
+ "colors": {
+  "body": "#d6172b",
+  "shade": "#96101f",
+  "shine": "#f4485a"
+ },
+ "palette": {
+  "red_": "#d6172b",
+  "redD": "#96101f",
+  "redL": "#f4485a",
+  "snow": "#fdfdff",
+  "snowS": "#cfd8ea",
+  "gold_": "#f7c531",
+  "goldD": "#b9860f",
+  "boot": "#1d1a24",
+  "bootL": "#3d3848",
+  "skin": "#e58a66",
+  "rosy": "#ef5f62",
+  "sack": "#8a5a2b",
+  "sackD": "#5c3a1a",
+  "pine": "#1e8f4e",
+  "pineD": "#14633a"
+ },
+ "behind": [
+  [-3, -1, 2, 1, "pine"],
+  [-4, 0, 1, 1, "pine"],
+  [-3, 0, 1, 1, "pineD"],
+  [-2, 0, 2, 1, "red_"],
+  [-4, 1, 1, 1, "gold_"],
+  [-3, 1, 2, 1, "red_"],
+  [-1, 1, 1, 1, "redL"],
+  [-5, 2, 1, 1, "sackD"],
+  [-4, 2, 3, 1, "sack"],
+  [-1, 2, 1, 1, "sackD"],
+  [-6, 3, 1, 1, "sackD"],
+  [-5, 3, 5, 1, "sack"],
+  [-6, 4, 1, 1, "sack"],
+  [-5, 4, 2, 1, "gold_"],
+  [-3, 4, 3, 1, "sack"],
+  [-6, 5, 6, 1, "sack"],
+  [-6, 6, 1, 2, "sackD"],
+  [-5, 6, 5, 2, "sack"],
+  [-5, 8, 5, 1, "sackD"]
+ ],
+ "legs": [
+  [2, 10, 3, 1, "red_"],
+  [9, 10, 3, 1, "red_"],
+  [2, 11, 1, 1, "bootL"],
+  [3, 11, 3, 1, "boot"],
+  [8, 11, 3, 1, "boot"],
+  [11, 11, 1, 1, "bootL"]
+ ],
+ "body": [
+  [0, 1, 1, 7, "redD"],
+  [3, 1, 8, 1, "skin"],
+  [2, 2, 10, 5, "skin"],
+  [3, 7, 8, 1, "skin"],
+  [0, 8, 4, 1, "boot"],
+  [4, 8, 6, 1, "skin"],
+  [10, 8, 4, 1, "boot"],
+  [0, 9, 6, 1, "redD"],
+  [6, 9, 2, 1, "snow"],
+  [8, 9, 6, 1, "redD"]
+ ],
+ "face": [
+  [2, 5, 2, 1, "rosy"],
+  [10, 5, 2, 1, "rosy"],
+  [2, 6, 10, 1, "snow"],
+  [1, 7, 4, 1, "snow"],
+  [9, 7, 4, 1, "snow"],
+  [1, 8, 1, 2, "snowS"],
+  [2, 8, 3, 1, "snow"],
+  [9, 8, 3, 1, "snow"],
+  [12, 8, 1, 2, "snowS"],
+  [2, 9, 10, 1, "snow"],
+  [2, 10, 1, 1, "snowS"],
+  [3, 10, 8, 1, "snow"],
+  [11, 10, 1, 1, "snowS"],
+  [4, 11, 6, 1, "snowS"]
+ ],
+ "top": [
+  [6, -6, 4, 1, "redL"],
+  [4, -5, 2, 1, "redL"],
+  [6, -5, 5, 1, "red_"],
+  [3, -4, 1, 1, "redL"],
+  [4, -4, 9, 1, "red_"],
+  [2, -3, 1, 1, "redL"],
+  [3, -3, 10, 1, "red_"],
+  [13, -3, 1, 1, "redD"],
+  [1, -2, 1, 1, "redL"],
+  [2, -2, 11, 1, "red_"],
+  [13, -2, 3, 1, "redD"],
+  [0, -1, 1, 1, "redL"],
+  [1, -1, 12, 1, "red_"],
+  [13, -1, 1, 1, "redD"],
+  [14, -1, 3, 2, "snow"],
+  [-1, 0, 14, 1, "snow"],
+  [13, 0, 1, 1, "snowS"],
+  [0, 1, 2, 1, "snowS"],
+  [2, 1, 1, 1, "snow"],
+  [3, 1, 3, 1, "snowS"],
+  [6, 1, 1, 1, "snow"],
+  [7, 1, 3, 1, "snowS"],
+  [10, 1, 1, 1, "snow"],
+  [11, 1, 2, 1, "snowS"],
+  [14, 1, 3, 1, "snowS"]
+ ],
+ "reactions": {
+  "shaken": {
+   "glyphs": ["🎁", "🎄", "❄"],
+   "from": "head",
+   "vy": -32,
+   "spread": 90,
+   "rate": 4,
+   "size": 13
+  },
+  "dizzy": {
+   "glyphs": ["🍪", "🥛", "✦"]
+  },
+  "joy": {
+   "glyphs": ["🎁", "✨"]
+  },
+  "love": {
+   "glyphs": ["🍪", "❤️"]
+  },
+  "dance": {
+   "glyphs": ["🔔", "♪", "🎄"]
+  },
+  "sleep": {
+   "glyphs": ["🍪", "z"]
+  }
+ },
+ "lines": {
+  "click": ["Ho ho ho-pefully it compiles!", "You're on the nice list.", "Sack's full of bug fixes.", "Cookies first, then code."],
+  "idle": ["Checking my list. Twice.", "Chimneys are a tight fit.", "The beard is load-bearing.", "Reindeer are on strike."]
+ }
+}

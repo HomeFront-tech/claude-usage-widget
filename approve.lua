@@ -78,7 +78,7 @@ local function show(req)
   html = dofile(dir .. "/theme.lua").inline(html, dir)
   html = html:gsub("/%*__INIT__%*/null", function()
     return (hs.json.encode({ tool = req.tool or "?", detail = req.detail or "", deadline = req.deadline,
-      waiting = #A.queue }):gsub("</", "<\\/"))
+      waiting = #A.queue }):gsub("<", "\\u003c"))
   end)
   local uc = hs.webview.usercontent.new("approve")
   uc:setCallback(function(msg)

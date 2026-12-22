@@ -71,6 +71,19 @@ local function short(name)
   return #name > 22 and name:sub(1, 20) .. "…" or name
 end
 
+-- A rule with a broken Lua pattern is named once in the console and left alone, so it
+-- can't stop the other rules.
+local function tried(rule, fn)
+  if rule.broken then return false end
+  local ok, a, b = pcall(fn)
+  if not ok then
+    rule.broken = true
+    print("ClaudeBuddy events: skipping a rule with a bad match pattern " .. tostring(rule.match) .. ": " .. tostring(a))
+    return false
+  end
+  return true, a, b
+end
+
 local function isTemp(name)
   for _, p in ipairs(TEMP) do
     if name:find(p) then return true end
@@ -123,11 +136,11 @@ local function tailer(rules)
           local chunk = l.tail .. (fh:read(size - from) or "")
           fh:close()
           l.offset = size
-          local caps = { chunk:match(l.rule.match) }
+          local _, caps = tried(l.rule, function() return { chunk:match(l.rule.match) } end)
           local consumed = 0
-          if #caps > 0 then
+          if caps and #caps > 0 then
             fire("log:" .. l.rule.log .. l.rule.match, l.rule, { caps = caps, text = chunk }, l.rule.cooldown)
-            local _, ending = chunk:find(l.rule.match)
+            local _, _, ending = tried(l.rule, function() return chunk:find(l.rule.match) end)
             consumed = ending or 0 -- don't replay a match in the retained partial line
           end
           local unfinished = chunk:sub(consumed + 1):match("([^\n]*)$") or ""
@@ -219,12 +232,16 @@ function E.start(cfg, react)
 
   local logs = {}
   for _, r in ipairs(cfg.events or {}) do
-    if r.log and r.match then
+    r.broken = nil
+    if r.match then tried(r, function() return ("x"):find(r.match) end) end -- most mistakes show at once
+    if r.broken then
+      -- named above, and left out
+    elseif r.log and r.match then
       logs[#logs + 1] = r
     elseif r.folder then
       keep(watchFolder(r.folder, function(_, name)
-        local caps = { name:match(r.match or ".") }
-        if #caps > 0 then fire("folder:" .. r.folder, r, { caps = caps, file = short(name) }, r.cooldown or 10) end
+        local _, caps = tried(r, function() return { name:match(r.match or ".") } end)
+        if caps and #caps > 0 then fire("folder:" .. r.folder, r, { caps = caps, file = short(name) }, r.cooldown or 10) end
       end))
     end
   end

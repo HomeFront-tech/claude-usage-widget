@@ -110,6 +110,7 @@ return function(t, dir)
     -- files keep them in a temp folder, not the running buddy's
     local data = t.tmpdir()
     local real = { ["screen_position.lua"] = true, ["privacy.lua"] = true, ["personality.lua"] = true, ["setup.lua"] = true, ["voice.lua"] = true, ["speech.lua"] = true, ["providers.lua"] = true, ["keys.lua"] = true, ["usage_poll.lua"] = true, ["selection.lua"] = true, ["tile.lua"] = true,
+      ["cc_status.lua"] = function(K) K.DIR = data .. "/no-sessions" end, ["save.lua"] = true,
       ["facts.lua"] = function(K) return function() return K.new(data .. "/facts.json") end end,
       ["learn.lua"] = function(K) return function(_, moods) return K.new(data .. "/learn.json", moods) end end,
       ["health.lua"] = function(K) return function(_, opts) return K.new(data .. "/health", opts) end end,
@@ -285,8 +286,8 @@ return function(t, dir)
     t.ok(titles["–"] and not titles["-"], "a skin called - isn't a separator")
     if titles.Words then titles.Words.fn() end
     t.eq(K.current().id .. "|" .. tostring(A.last()), "words|Arr!", "picking a skin says its first click line")
-    t.ok(skin.menu[1].title == "Surprise me", "Surprise me comes first")
-    skin.menu[1].fn()
+    t.ok(skin.menu[1].title == "Wardrobe…" and skin.menu[2].title == "Surprise me", "Wardrobe, then Surprise me")
+    skin.menu[2].fn()
     t.ok(K.current().id ~= "words", "Surprise me picks another skin")
     A.step(1)
     t.eq(#A.errors, 0, "no frame errors after picking")

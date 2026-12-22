@@ -208,8 +208,9 @@ function W.pageData(list, ctx)
     repoURL = ctx.repoURL, version = ctx.version, from = ctx.from }
 end
 
--- JSON for the page's init block; "</" escaped so no string can close the script tag.
-function W.initJSON(data) return (hs.json.encode(data):gsub("</", "<\\/")) end
+-- JSON for the page's init block. "<" only appears inside strings, where \u003c means the
+-- same, so no text can close the script tag or change how the page reads it.
+function W.initJSON(data) return (hs.json.encode(data):gsub("<", "\\u003c")) end
 
 -- What a page message may send: rating 1-5, the idea (trimmed, at most 2000 characters),
 -- a reply address only if it looks like one. nil, "empty" when there's nothing to send.
@@ -465,10 +466,10 @@ local function userSkin(id)
 end
 
 -- Open the window on these releases (newest first). Brings it forward if it's open.
-function W.show(list, from)
+-- quiet: nobody asked for it (the start after an update), so it leaves the keyboard alone.
+function W.show(list, from, quiet)
   if W.wv then
-    W.wv:show():bringToFront(true)
-    hs.focus()
+    if quiet then W.wv:show() else W.wv:show():bringToFront(true); hs.focus() end
     return
   end
   W.reset()
@@ -505,8 +506,10 @@ function W.show(list, from)
     end)
     :html(html)
     :show()
-  W.wv:bringToFront(true)
-  hs.focus()
+  if not quiet then
+    W.wv:bringToFront(true)
+    hs.focus()
+  end
 end
 
 -- Read VERSION and config.lua (feedback_url, update_repo) once, and pick up any feedback
@@ -536,13 +539,14 @@ function W.markFrom(old) W.store.set(FROM_KEY, old) end
 
 -- A few seconds after that start: open the window on what's new since then. False when
 -- there's nothing to show (then updater.lua's plain bubble line stands in).
-function W.showPending()
+-- asked: you opened it yourself, so it may take the keyboard.
+function W.showPending(asked)
   local from = W.store.get(FROM_KEY)
   if not from then return false end
   W.store.set(FROM_KEY, nil)
   local list = W.pick(W.load(W.dir), from, W.version)
   if #list == 0 then return false end
-  W.show(list, from)
+  W.show(list, from, not asked)
   W.say("I got updated! Come see what's new.")
   return true
 end
@@ -551,7 +555,7 @@ end
 -- previews the draft). False when there's nothing to show.
 function W.open(want)
   -- just updated and the window hasn't popped up yet: show that one, so it can't pop up later
-  if not want and W.store.get(FROM_KEY) and W.showPending() then return true end
+  if not want and W.store.get(FROM_KEY) and W.showPending(true) then return true end
   local list = W.forMenu(W.load(W.dir), W.version, want)
   if #list == 0 then return false end
   W.show(list, nil)

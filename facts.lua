@@ -7,6 +7,7 @@
 -- Loading this does nothing; buddy.lua makes the store with F.new(path).
 
 local F = {}
+local save = dofile((debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or ".") .. "/save.lua")
 
 local KEEP_DAYS = 14
 local AWAY = 60        -- seconds away before coming back counts as a new open
@@ -246,10 +247,7 @@ function Store:save()
     if dayOf(at) < cutoff then self.seen[key] = nil end
   end
   mkdirs(self.path:match("^(.*)/[^/]*$") or ".")
-  local f = io.open(self.path, "w")
-  if not f then return false end
-  f:write(hs.json.encode({ days = self.days, seen = self.seen }))
-  f:close()
+  if not save(self.path, hs.json.encode({ days = self.days, seen = self.seen })) then return false end
   return true
 end
 
@@ -257,6 +255,7 @@ end
 function Store:wipe()
   self:_reset()
   os.remove(self.path)
+  os.remove(self.path .. ".tmp")
 end
 
 -- What the buddy does with the window in front for each state of you: nil while you're

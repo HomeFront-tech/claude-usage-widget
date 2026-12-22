@@ -605,7 +605,7 @@ class BuddyToolsTest(unittest.TestCase):
         tasks = self.tasks_on()
         start = next(t for t in self.rpc("tools/list")["tools"] if t["name"] == "task_start")
         self.assertIn("model", start["inputSchema"]["properties"])
-        for said, model in (("Sonnet", "claude-sonnet-5-5"), ("opus 5.5", "claude-opus-5-5"),
+        for said, model in (("Sonnet", "claude-sonnet-5-6"), ("opus 5.5", "claude-opus-5-5"),
                             ("claude-haiku-5-5", "claude-haiku-5-5"), ("Fable 5.2", "claude-fable-5-2"),
                             ("Fable", "claude-fable-5-2")):
             result = self.call("task_start", task="Tidy up", name="Tidy", model=said)
@@ -648,7 +648,7 @@ class BuddyToolsTest(unittest.TestCase):
         self.assertFalse(result["isError"], self.text(result))
         pending = json.loads((tasks / "pending.json").read_text())[-1]
         self.assertEqual((pending.get("model"), pending.get("effort"), pending.get("routed")),
-                         ("claude-opus-5-5", "high", "hard multi-step debugging"))
+                         ("claude-opus-5-6", "high", "hard multi-step debugging"))
         self.assertIn("picked that", self.text(result))
         log.unlink()
         self.call("task_start", task="Tidy up", name="Tidy", model="Sonnet")
@@ -891,6 +891,7 @@ class BuddyToolsTest(unittest.TestCase):
         expected = {"~/" + path + "/**" for path in buddy_agent.BANNED_FOLDERS}
         expected.update("~/" + path + ("/**" if path == ".config/github-copilot" else "")
                         for path in buddy_agent.BANNED_FILES)
+        expected.add("~/.claude/sessions/*.key")  # read tools refuse every *.key by name
         self.assertEqual(set(buddy_tasks.TASK_DENY_PATHS), expected)
 
     def test_named_app_outside_applications_waits_for_yes(self):

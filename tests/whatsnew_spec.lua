@@ -95,7 +95,7 @@ return function(t, dir)
     { dir = dir, version = "1.7.0", mode = "email", canWear = false, skinFile = skinFile })
   t.ok(next(noWear.wearable) == nil, "without Buddy running nothing can be worn")
   t.ok(all[2].slides ~= nil and W.pageData(all, { dir = dir, skinFile = skinFile }) ~= nil, "pageData copes with bare entries")
-  t.ok(W.initJSON({ t = "</script>" }):find("<\\/script>", 1, true) ~= nil, "init JSON can't close the script tag")
+  t.ok(W.initJSON({ t = "</script>" }):find("<", 1, true) == nil, "init JSON can't close the script tag")
 
   -- what a form may send
   local form = W.form({ rating = 6, idea = "  more hats  ", reply_to = "nope" })

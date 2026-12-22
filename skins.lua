@@ -22,6 +22,7 @@ local GROUPS = {
   { group = "games", label = "Games & anime" },
   { group = "screen", label = "Movies & TV" },
   { group = "halloween", label = "Halloween" },
+  { group = "christmas", label = "Christmas" },
 }
 local GROUP_ORDER = {}
 for i, g in ipairs(GROUPS) do GROUP_ORDER[g.group] = i end
@@ -347,11 +348,14 @@ function M.new(opts)
   function K.isWorn() return worn ~= nil and skins[worn] ~= nil end
 
   -- The id of a random skin other than the current one, never a Halloween one (that
-  -- theme dresses Buddy itself); nil when there's nothing else to wear.
-  function K.random()
+  -- theme dresses Buddy itself), and a Christmas one only from 1 to 26 December; nil when
+  -- there's nothing else to wear. today: an os.date("*t") table, for specs.
+  function K.random(today)
+    today = today or os.date("*t")
+    local christmas = today.month == 12 and today.day <= 26
     local cur, ids = K.current().id, {}
     for id, s in pairs(skins) do
-      if id ~= cur and s.group ~= "halloween" then ids[#ids + 1] = id end
+      if id ~= cur and s.group ~= "halloween" and (christmas or s.group ~= "christmas") then ids[#ids + 1] = id end
     end
     table.sort(ids)
     return #ids > 0 and ids[math.random(#ids)] or nil
